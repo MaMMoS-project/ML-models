@@ -90,17 +90,50 @@ class MLPipeline:
             
             results = {}
             for dataset_name, (X, y) in datasets.items():
-                print(f"\nTraining {model_name} on {dataset_name}...")
+                  
+                # Save the raw data, so we know which points belong to training which ones to test 
+                # Create indices for the training and test dataset
+                # if list(datasets.keys())[0] == 'LogTransformation_all':
+                    
+                #     print(f"\nTraining {model_name} on {dataset_name}...")
                 
-                # Create train/test split 
-                X_train_raw, X_test_raw, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+                #     # Create train/test split 
+                #     X_train_raw, X_test_raw, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+                    
+                #     df = pd.concat([X, y], axis=1)
+                    
+                #     test_idx = X_test_raw.index 
+                    
+                #     df['split'] = 'train'
+                #     df.loc[test_idx, 'split'] = 'test'
+                    
+                #     df.to_csv("LogTransformation_all_with_split.csv", index=True)
+
+                if list(datasets.keys())[0] == 'LogTransformation_cluster1':
+                    
+                    print(f"\nTraining {model_name} on {dataset_name}...")
                 
+                    # Create train/test split 
+                    X_train_raw, X_test_raw, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+                    
+                    df = pd.concat([X, y], axis=1)
+                    
+                    test_idx = X_test_raw.index 
+                    
+                    df['split'] = 'train'
+                    df.loc[test_idx, 'split'] = 'test'
+                    
+                    df.to_csv("LogTransformation_hard_with_split.csv", index=True)
+                    quit()
+                                                    
                 for scaler_type in self.config['scaling']['enabled_scalers']:
+                    
                     print(f"Using scaler: {scaler_type}")
                     
                     # Scale data for both training and evaluation
                     X_train_np = X_train_raw.to_numpy() if hasattr(X_train_raw, 'to_numpy') else X_train_raw
                     X_test_np = X_test_raw.to_numpy() if hasattr(X_test_raw, 'to_numpy') else X_test_raw
+                    
                     X_train_scaled, X_test_scaled, scaler = scale_data(X_train_np, X_test_np, scaler_type)
                     
                     # Always preserve feature names if they existed in original data
@@ -150,6 +183,12 @@ class MLPipeline:
                         'scaler': scaler,
                         'metrics': metrics
                     }
+
+                    # # Explicitly preserve per-variable metrics in the serialized results payload
+                    # if 'per_variable' in metrics:
+                    #     results[f"{dataset_name}_{scaler_type}"]['per_variable'] = metrics['per_variable']
+                    # if 'per_variable_table' in metrics:
+                    #     results[f"{dataset_name}_{scaler_type}"]['per_variable_table'] = metrics['per_variable_table']
                     
                     # Add errors if available
                     if errors is not None:
@@ -183,10 +222,10 @@ class MLPipeline:
 
             df = df.rename(columns={"Ms": "Ms (A/m)", "A": "A (J/m)", "K1": "K (J/m^3)", "Hc": "Hc (A/m)", "Mr": "Mr (A/m)", "BHmax": "BHmax (J/m^3)"})
 
-            print("Datasize before droping: \n",df.shape[0])
+            print("Datasize before dropping: \n",df.shape[0])
             df = df[df['Mr (A/m)'] >= 1e4]
             df = df[df['Hc (A/m)'] >= 1e4]
-            print("Datasize after droping: \n",df.shape[0])
+            print("Datasize after dropping: \n",df.shape[0])
 
             print("Dataset loaded successfully")
             print(f"Dataset shape: {df.shape}")
@@ -236,6 +275,7 @@ class MLPipeline:
             df_cluster0 = df_clusters[df_clusters['Clusters'] == 0]
             df_cluster1 = df_clusters[df_clusters['Clusters'] == 1]
             cluster_col = 'Clusters'
+            
         elif clustering_method == 'kmeans':
             # Use k-means clustering
             df_clusters = kmeans_clustering(df)
@@ -279,6 +319,8 @@ class MLPipeline:
                 
                 for dataset_type, dataset_dict in datasets.items():
                     print(f"\nProcessing {dataset_type} dataset...")
+
+                    import pdb; pdb.set_trace()
                     results = self.train_and_evaluate_model(
                         model_name, model_config, dataset_dict
                     )
@@ -289,26 +331,47 @@ class MLPipeline:
         
         # Save overall results
         results_file = self.results_dir / 'overall_results.json'
+        per_variable_csv_file = self.results_dir / 'per_variable_results.csv'
         
         # Convert results to a serializable format
         serializable_results = {}
+        per_variable_rows = []
         for model_name, model_data in all_results.items():
             serializable_results[model_name] = {}
             for dataset_type, dataset_results in model_data.items():
                 serializable_results[model_name][dataset_type] = {}
                 for result_key, result_data in dataset_results.items():
-                    result_dict = {'metrics': result_data.get('metrics', {})}  
+                    result_dict = {'metrics': result_data.get('metrics', {})}
                     
                     # Only add best_params if they exist
                     if 'best_params' in result_data:
                         result_dict['best_params'] = result_data['best_params']
+
+                    # Preserve per-variable rows for CSV export
+                    if 'per_variable_table' in result_data:
+                        for row in result_data['per_variable_table']:
+                            per_variable_rows.append({
+                                'model': model_name,
+                                'dataset': dataset_type,
+                                'result_key': result_key,
+                                **row,
+                            })
                     
                     serializable_results[model_name][dataset_type][result_key] = result_dict
         
         with open(results_file, 'w') as f:
             json.dump(serializable_results, f, indent=2)
+            
+        print("Per variable row:", per_variable_rows)
         
-        print(f"\nResults saved to {results_file}")
+        # import pdb; pdb.set_trace()
+
+        if per_variable_rows:
+            per_variable_df = pd.DataFrame(per_variable_rows)
+            per_variable_df.to_csv(per_variable_csv_file, index=False)
+            print(f"Per-variable results saved to {per_variable_csv_file}")
+        
+        print(f"\n Results saved to {results_file}")
         print("Pipeline execution completed.")
 
 

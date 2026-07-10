@@ -287,7 +287,6 @@ def apply_supervised_clustering(df, model_path=None,
     # 4) Predict directly with the pipeline
     y_pred = pipeline.predict(X)
 
-    
     # Create a copy of the dataframe to avoid modifying the original
     df_clustered = df.copy()
     
