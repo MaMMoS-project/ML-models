@@ -1,56 +1,66 @@
 """Create the merged Curie-temperature training dataset from the raw data sources.
 
-Stage-0 of the my_tc pipeline (analogous to my_ms/src/build_merged_dataset.py). It
-aggregates experimental and simulated Curie temperatures for magnetic compounds from six
-raw sources into a single lean table, ``data/merged_curie_temp.csv``, which
+Stage 0 of the pipeline. It aggregates experimental and simulated Curie temperatures
+for magnetic compounds from six raw sources (in ``data/raw/``) into a single table,
+``data/merged_curie_temp.csv`` (plus ``_RE`` / ``_RE-free`` subsets), which
 ``src/augment_data.py`` consumes.
 
 Output schema (plain CSV):
-    composition          chemical formula (str)
+    composition          pymatgen reduced formula (str)
     Tc_sim               simulated Curie temperature [K]
     Tc_exp               experimental Curie temperature [K]
     contains_rare_earth  bool: composition contains a rare-earth element (Sc, Y, La..Lu)
     use_for_emb          bool: composition is a clean fixed formula (safe to embed)
 
-Deduplication (the fix vs the old notebook):
-    For each composition, ALL simulated values from EVERY sim source are pooled and
-    reduced with a SINGLE median; likewise ALL experimental values from every exp source.
-    One median, every source included, no per-source pre-averaging. This removes the old
-    notebook's three problems: (1) mean-vs-median inconsistency (NEMAD-exp was averaged
-    with mean, everything else with median), (2) median-of-median (it took a median/mean
-    across columns that were themselves per-source medians), and (3) silently dropping
-    the dftv2/spin/literature sources from the unified target via a priority combine.
-
-    Composition keys are first canonicalised to their pymatgen REDUCED FORMULA
-    (canonical_key), so spelling / element-ordering / subscript / stoichiometric-multiple
-    variants of one compound (CoFe2O4 == Fe2CoO4, Fe2O3 == Fe4O6, H4O2 == H2O) pool into a
-    SINGLE row for BOTH targets and pair correctly in the sim/exp outer-merge. This removes
-    the train/test leakage that duplicate spellings cause (the embedding is a composition-
-    weighted average, so two spellings share an identical feature vector). Unparseable
-    strings fall back to the cleaned string (preserved, not dropped) since the delta-learning
-    pipeline still uses non-embeddable rows for their Tc_sim baseline.
-
-Raw sources (in data/) and their columns:
-    simulated (-> Tc_sim):
-        m-tcsum_nur_new.csv    'T_C/theo [K]'                        (DFT v2)
-        combinded_tables.xlsx  'T_C/theo [K]'                        (combined / RE-free)
-        sd_tc_data.csv         'Tc_sim'                              (spin dynamics)
-        MagneticMaterials_All.csv 'Curie' where Experimental==False  (NEMAD)
-    experimental (-> Tc_exp):
-        m-tcsum_nur_new.csv    'T_C_exp_[K]'
-        combinded_tables.xlsx  'T_C_exp [K]'
-        DS1+DS2.csv            'TC'
+Raw sources and their columns:
+    theory sources (-> Tc_sim):
+        m-tcsum_nur_new.csv       'T_C/theo [K]'                       (DFT v2)
+        combinded_tables.csv/.xlsx 'T_C/theo [K]'                      (combined / RE-free)
+        sd_tc_data.csv            'Tc_sim'                             (spin dynamics)
+        MagneticMaterials_All.csv 'Curie' where Experimental==False    (NEMAD)
+    measurement sources (-> Tc_exp):
+        m-tcsum_nur_new.csv       'T_C_exp_[K]'
+        combinded_tables.csv/.xlsx 'T_C_exp [K]'
+        DS1+DS2.csv               'TC'
         literature_values_prepared.csv 'Tc'
         MagneticMaterials_All.csv 'Curie' where Experimental==True
 
+Deduplication:
+    Compositions are canonicalised to their pymatgen REDUCED FORMULA (canonical_key), so
+    spelling / ordering / subscript / stoichiometric-multiple variants of one compound
+    (CoFe2O4 == Fe2CoO4, Fe2O3 == Fe4O6) pool into one row. For each compound ALL
+    simulated values of every source are reduced with a SINGLE median, likewise all
+    experimental values (no per-source pre-averaging, no median of medians).
+    Unparseable strings fall back to the cleaned string (kept, flagged use_for_emb=False),
+    since the delta-learning pipeline still uses them for their Tc_sim baseline.
+
+Curation (exp/sim classification):
+(a) NEMAD rows with ``Experimental == NaN`` (unknown provenance) are DROPPED. Only
+    ``Experimental == True`` -> experimental and ``== False`` -> simulated. (An earlier
+    version treated every non-True row as simulated, which put 869 values of unknown
+    provenance into the simulated pool.)
+
+(b) For RE-FREE compounds the experimental-vs-simulated decision uses the curated UU
+    ``type`` audit (read from ``data/curated/``), applied PER VALUE:
+      - a measurement-source value is always experimental;
+      - a theory-source value stays simulated UNLESS the UU audit marks that compound's
+        simulated entry as actually experimental (``classified_by == 'xlsx'`` in a
+        ``_experimental`` curated file) -- then it moves to experimental;
+      - a theory-source value whose compound is flagged WRONG / unusable
+        (``_dropped_flagged_wrong.csv``) is dropped.
+    This keeps genuine pairs (UU-confirmed theoretical value + a measurement) while
+    merging cases where UU says the "simulation" was really a measurement. RE compounds
+    always keep their native source flag (the UU audit covers RE-free compounds only).
+
 Usage:
-    python -m src.build_merged_tc          # writes data/merged_curie_temp.csv
+    python -m src.build_merged_tc      # writes data/merged_curie_temp.csv
 """
 
 from __future__ import annotations
 
 import argparse
 import functools
+import glob
 import re
 from pathlib import Path
 
@@ -58,9 +68,8 @@ import numpy as np
 import pandas as pd
 from pymatgen.core import Composition
 
-HERE = Path(__file__).resolve().parent               # my-tc/src
-OUT_DIR = HERE.parent / "data"                        # my-tc/data
-RAW_DIR = OUT_DIR                                      # raw source files live in data/ too
+HERE = Path(__file__).resolve().parent               # src/
+OUT_DIR = HERE.parent / "data"                        # data/
 
 KEY = "composition"
 RARE_EARTHS = ["La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb",
@@ -139,18 +148,6 @@ def canonical_key(formula: str) -> str:
         return s
 
 
-def _frame(comp, values, col):
-    """(composition, <col>) frame with numeric values, NaN dropped.
-
-    The composition is canonicalised to its reduced formula (canonical_key) so the
-    downstream pooled-median groupby and the sim/exp outer-merge deduplicate spelling /
-    ordering / subscript variants of the same compound.
-    """
-    out = pd.DataFrame({KEY: comp.astype(str).map(canonical_key),
-                        col: pd.to_numeric(values, errors="coerce")})
-    return out.dropna(subset=[col])
-
-
 def _nemad_numeric(series):
     """Parse the NEMAD 'Curie' column: strip ' K', extract the leading number,
     treat negatives as missing."""
@@ -160,78 +157,157 @@ def _nemad_numeric(series):
     return v
 
 
-def load_sources(raw_dir: Path):
-    """Return (list of sim frames, list of exp frames), each [composition, Tc_sim/Tc_exp]."""
-    dftv2 = pd.read_csv(raw_dir / "m-tcsum_nur_new.csv")
-    comb = pd.read_excel(raw_dir / "combinded_tables.xlsx")
-    spin = pd.read_csv(raw_dir / "sd_tc_data.csv")
-    ds12 = pd.read_csv(raw_dir / "DS1+DS2.csv")
-    lit = pd.read_csv(raw_dir / "literature_values_prepared.csv")
-    nem = pd.read_csv(raw_dir / "MagneticMaterials_All.csv")
+RAW_DIR = OUT_DIR / "raw"          # raw sources now live in data/raw/
+CURATED_DIR = OUT_DIR / "curated"  # UU-curated exp/sim split files
+
+
+def _find(name: str, raw_dir: Path) -> Path:
+    """Locate a raw source file in data/raw/ (preferred) or data/ (fallback)."""
+    for cand in (raw_dir / name, OUT_DIR / name):
+        if cand.exists():
+            return cand
+    raise FileNotFoundError(f"raw source {name!r} not found in {raw_dir} or {OUT_DIR}")
+
+
+def build_re_free_override(curated_dir: Path = CURATED_DIR):
+    """Return (override, dropped) for RE-free compounds, read from data/curated/.
+
+    override : {reduced_formula -> 'experimental'|'simulated'}  (UU 'xlsx' decisions)
+    dropped  : set(reduced_formula)                              (flagged wrong, not overridden)
+
+    The curated split file a row sits in gives its FINAL pool; ``classified_by ==
+    'xlsx'`` marks the rows the UU type audit reclassified/confirmed. All xlsx rows of
+    one compound share the same final pool (03 collapses to a single decision per
+    compound, preferring measured), so reading the file membership recovers the map.
+    """
+    # Key on canonical_key(composition) — NOT the precomputed reduced_formula column — so
+    # the override map matches the build's own canonicalisation under ANY pymatgen version
+    # (the build re-canonicalises raw compositions the same way). This makes the curated
+    # build reproducible outside the pinned env (e.g. the HPC training venv).
+    override: dict[str, str] = {}
+    for f in glob.glob(str(curated_dir / "*_experimental.csv")) + \
+             glob.glob(str(curated_dir / "*_simulated.csv")):
+        pool = "experimental" if f.endswith("_experimental.csv") else "simulated"
+        df = pd.read_csv(f)
+        xlsx = df[df["classified_by"] == "xlsx"]
+        for comp in xlsx["composition"].dropna().astype(str):
+            override[canonical_key(comp)] = pool  # consistent across a compound's xlsx rows
+    dropped_path = curated_dir / "_dropped_flagged_wrong.csv"
+    dropped: set[str] = set()
+    if dropped_path.exists():
+        dd = pd.read_csv(dropped_path)
+        dropped = {canonical_key(str(x)) for x in dd["composition"].dropna()} - set(override)
+    return override, dropped
+
+
+def _rows(comp, values, raw_flag):
+    """Yield (reduced_formula, value, raw_flag) for numeric values (NaN dropped)."""
+    v = pd.to_numeric(values, errors="coerce")
+    comp = pd.Series(list(comp)).astype(str).reset_index(drop=True)
+    v = pd.Series(list(v)).reset_index(drop=True)
+    keep = v.notna()
+    rf = comp[keep].map(canonical_key).to_numpy()
+    val = v[keep].to_numpy()
+    return list(zip(rf, val, [raw_flag] * len(val)))
+
+
+def _read_combinded(raw_dir: Path):
+    """Read the combined table, preferring a pre-converted CSV over the .xlsx.
+
+    The .xlsx needs the optional ``openpyxl`` dependency, which is not present in
+    every environment (e.g. the HPC training venv). A ``combinded_tables.csv`` written
+    once from the .xlsx (identical in the columns this build uses: System, T_C/theo [K],
+    T_C_exp [K]) lets the pipeline run without openpyxl. Falls back to the .xlsx."""
+    for cand in (raw_dir / "combinded_tables.csv", OUT_DIR / "combinded_tables.csv"):
+        if cand.exists():
+            return pd.read_csv(cand)
+    return pd.read_excel(_find("combinded_tables.xlsx", raw_dir))
+
+
+def load_rows(raw_dir: Path = RAW_DIR):
+    """Return a list of (reduced_formula, value, raw_flag) across all raw sources.
+
+    NEMAD Experimental==NaN rows are excluded (modification (a))."""
+    dftv2 = pd.read_csv(_find("m-tcsum_nur_new.csv", raw_dir))
+    comb = _read_combinded(raw_dir)
+    spin = pd.read_csv(_find("sd_tc_data.csv", raw_dir))
+    ds12 = pd.read_csv(_find("DS1+DS2.csv", raw_dir))
+    lit = pd.read_csv(_find("literature_values_prepared.csv", raw_dir))
+    nem = pd.read_csv(_find("MagneticMaterials_All.csv", raw_dir))
+
     nem_tc = _nemad_numeric(nem["Curie"])
-    nem_is_exp = nem["Experimental"] == True  # noqa: E712
+    is_T = nem["Experimental"] == True   # noqa: E712
+    is_F = nem["Experimental"] == False  # noqa: E712  (NaN is neither -> dropped)
 
-    sim_frames = [
-        _frame(dftv2["System"], dftv2["T_C/theo [K]"], "Tc_sim"),
-        _frame(comb["System"], comb["T_C/theo [K]"], "Tc_sim"),
-        _frame(spin[KEY], spin["Tc_sim"], "Tc_sim"),
-        _frame(nem.loc[~nem_is_exp, "Material_Name"], nem_tc[~nem_is_exp], "Tc_sim"),
-    ]
-    exp_frames = [
-        _frame(dftv2["System"], dftv2["T_C_exp_[K]"], "Tc_exp"),
-        _frame(comb["System"], comb["T_C_exp [K]"], "Tc_exp"),
-        _frame(ds12["Name"], ds12["TC"], "Tc_exp"),
-        _frame(lit[KEY], lit["Tc"], "Tc_exp"),
-        _frame(nem.loc[nem_is_exp, "Material_Name"], nem_tc[nem_is_exp], "Tc_exp"),
-    ]
-    return sim_frames, exp_frames
+    rows = []
+    # simulated-flagged raw values
+    rows += _rows(dftv2["System"], dftv2["T_C/theo [K]"], "simulated")
+    rows += _rows(comb["System"], comb["T_C/theo [K]"], "simulated")
+    rows += _rows(spin[KEY], spin["Tc_sim"], "simulated")
+    rows += _rows(nem.loc[is_F, "Material_Name"], nem_tc[is_F], "simulated")
+    # experimental-flagged raw values
+    rows += _rows(dftv2["System"], dftv2["T_C_exp_[K]"], "experimental")
+    rows += _rows(comb["System"], comb["T_C_exp [K]"], "experimental")
+    rows += _rows(ds12["Name"], ds12["TC"], "experimental")
+    rows += _rows(lit[KEY], lit["Tc"], "experimental")
+    rows += _rows(nem.loc[is_T, "Material_Name"], nem_tc[is_T], "experimental")
+    return rows
 
 
-def build_merged_tc(raw_dir: Path = RAW_DIR, out_path: Path | None = None) -> pd.DataFrame:
+def build_merged_tc(raw_dir: Path = RAW_DIR,
+                            curated_dir: Path = CURATED_DIR,
+                            out_path: Path | None = None) -> pd.DataFrame:
     raw_dir = Path(raw_dir)
+    curated_dir = Path(curated_dir)
     out_path = Path(out_path) if out_path else OUT_DIR / "merged_curie_temp.csv"
 
-    sim_frames, exp_frames = load_sources(raw_dir)
+    override, dropped = build_re_free_override(curated_dir)
+    rows = load_rows(raw_dir)
 
-    # Single pooled median per composition, sim and exp independently, all sources.
-    sim = (pd.concat(sim_frames, ignore_index=True)
-           .groupby(KEY, as_index=False)["Tc_sim"].median())
-    exp = (pd.concat(exp_frames, ignore_index=True)
-           .groupby(KEY, as_index=False)["Tc_exp"].median())
+    # Apply modification (b) PER VALUE: measurement-source values are always
+    # experimental; theory-source values stay simulated unless the UU audit flips that
+    # RE-free compound's simulated entry to experimental (or flags it wrong -> drop).
+    sim_vals: dict[str, list] = {}
+    exp_vals: dict[str, list] = {}
+    n_drop = n_override = 0
+    for rf, val, raw_flag in rows:
+        re_free = not contains_rare_earth(rf)
+        if raw_flag == "experimental":            # measurement source -> always exp
+            final = "experimental"
+        else:                                      # theory source
+            final = "simulated"
+            if re_free and rf in dropped:
+                n_drop += 1
+                continue
+            if re_free and override.get(rf) == "experimental":
+                final = "experimental"             # UU: this "simulation" is really a measurement
+                n_override += 1
+        (sim_vals if final == "simulated" else exp_vals).setdefault(rf, []).append(val)
 
-    merged = pd.merge(sim, exp, on=KEY, how="outer")
-
-    # (subscript digits are already normalised inside canonical_key, before the dedup
-    # groupby, so no post-merge translation is needed here.)
-
-    # rare-earth flag via a proper element parse (see contains_rare_earth); this
-    # avoids the substring false positives of the earlier notebook logic.
+    keys = sorted(set(sim_vals) | set(exp_vals))
+    merged = pd.DataFrame({KEY: keys})
+    merged["Tc_sim"] = merged[KEY].map(lambda k: float(np.median(sim_vals[k])) if k in sim_vals else np.nan)
+    merged["Tc_exp"] = merged[KEY].map(lambda k: float(np.median(exp_vals[k])) if k in exp_vals else np.nan)
     merged["contains_rare_earth"] = merged[KEY].apply(contains_rare_earth)
-    # clean-formula flag for embedding
     pattern = "|".join(map(re.escape, _REMOVAL_TOKENS))
     merged["use_for_emb"] = ~merged[KEY].str.contains(pattern, regex=True)
-
     merged = merged[[KEY, "Tc_sim", "Tc_exp", "contains_rare_earth", "use_for_emb"]]
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     merged.to_csv(out_path, index=False)
-
-    # also write the RE and RE-free subsets as separate files, for completeness
     re_mask = merged["contains_rare_earth"]
-    re_path = out_path.with_name(f"{out_path.stem}_RE{out_path.suffix}")
-    re_free_path = out_path.with_name(f"{out_path.stem}_RE-free{out_path.suffix}")
-    merged[re_mask].to_csv(re_path, index=False)
-    merged[~re_mask].to_csv(re_free_path, index=False)
+    merged[re_mask].to_csv(out_path.with_name(f"{out_path.stem}_RE{out_path.suffix}"), index=False)
+    merged[~re_mask].to_csv(out_path.with_name(f"{out_path.stem}_RE-free{out_path.suffix}"), index=False)
 
     both = merged["Tc_sim"].notna() & merged["Tc_exp"].notna()
     print(f"Wrote {out_path}  ({len(merged)} rows)")
-    print(f"Wrote {re_path}  ({int(re_mask.sum())} RE rows)")
-    print(f"Wrote {re_free_path}  ({int((~re_mask).sum())} RE-free rows)")
+    print(f"  RE-free override applied to rows: reclassified {n_override}, dropped {n_drop}")
     print(f"  Tc_sim values : {int(merged['Tc_sim'].notna().sum())}")
     print(f"  Tc_exp values : {int(merged['Tc_exp'].notna().sum())}")
     print(f"  pairs (both)  : {int(both.sum())}")
-    print(f"  RE / RE-free  : {int(merged['contains_rare_earth'].sum())} / "
-          f"{int((~merged['contains_rare_earth']).sum())}")
+    print(f"    RE pairs    : {int((both & re_mask).sum())}")
+    print(f"    RE-free pairs: {int((both & ~re_mask).sum())}")
+    print(f"  RE / RE-free  : {int(re_mask.sum())} / {int((~re_mask).sum())}")
     print(f"  use_for_emb   : {int(merged['use_for_emb'].sum())}")
     return merged
 
@@ -239,10 +315,12 @@ def build_merged_tc(raw_dir: Path = RAW_DIR, out_path: Path | None = None) -> pd
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--raw-dir", default=str(RAW_DIR), help="Directory with the raw sources.")
-    p.add_argument("--out", default=None, help="Output CSV (default: data/merged_curie_temp.csv).")
+    p.add_argument("--raw-dir", default=str(RAW_DIR))
+    p.add_argument("--curated-dir", default=str(CURATED_DIR))
+    p.add_argument("--out", default=None)
     args = p.parse_args()
-    build_merged_tc(Path(args.raw_dir), Path(args.out) if args.out else None)
+    build_merged_tc(Path(args.raw_dir), Path(args.curated_dir),
+                            Path(args.out) if args.out else None)
 
 
 if __name__ == "__main__":

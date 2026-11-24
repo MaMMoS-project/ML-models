@@ -36,7 +36,7 @@ End-to-end, in order, from the project root (each stage is documented in its own
 
 ```
 # Stage 0–3 : data preparation
-python3 -m src.build_merged_tc          # §0 -> data/merged_curie_temp.csv (reduced-formula dedup)
+python3 -m src.build_merged_tc          # §0 -> data/merged_curie_temp.csv (reduced-formula dedup, curated exp/sim split)
 python3 -m src.augment_data             # §1 -> outputs/Pairs_*, Augm_*
 python3 -m src.create_embeddings        # §2 -> outputs/*_w_embeddings.pkl
 python3 -m src.compress_embedding_PCA   # §3 -> outputs/*_w_embeddings_PCA.pkl
@@ -78,7 +78,7 @@ classDef output fill:#FDEBD0,stroke:#E67E22,stroke-width:2px,color:#000;
 subgraph cluster_build["0. Build merged dataset"]
     direction TB
 
-    R0["data/ raw sources:\nm-tcsum_nur_new.csv, sd_tc_data.csv, DS1+DS2.csv,\nliterature_values_prepared.csv, combinded_tables.xlsx, MagneticMaterials_All.csv"]
+    R0["data/raw/ sources:\nm-tcsum_nur_new.csv, sd_tc_data.csv, DS1+DS2.csv,\nliterature_values_prepared.csv, combinded_tables.csv/.xlsx, MagneticMaterials_All.csv\n+ data/curated/ (UU audit)"]
     Bb["python3 -m src.build_merged_tc"]
 
     R0 --> Bb
@@ -168,7 +168,20 @@ does not exist** (or when the raw sources change); every later stage depends on 
 
 For each composition, all simulated (resp. experimental) Tc values from every source are
 pooled and reduced with a **single median** (one median, every source included — not a
-per-source pre-average and not a median-of-medians).
+per-source pre-average and not a median-of-medians). Compositions are first
+canonicalised to their pymatgen reduced formula, so spelling variants of one compound
+pool into a single row.
+
+The experimental/simulated classification is curated:
+- **NEMAD rows of unknown provenance** (`Experimental` empty) are dropped; only
+  `Experimental == True` counts as experimental and `== False` as simulated.
+- **RE-free compounds** use the UU provenance audit in `./data/curated/`, applied per
+  value: a value from a measurement source is always experimental; a value from a theory
+  source stays simulated unless the audit says it is really a measurement (then it is
+  moved to experimental), and it is dropped if the audit flags the compound as wrong
+  (`_dropped_flagged_wrong.csv`). RE compounds keep their source flags.
+
+With the current data this gives 17,045 compounds and 787 pairs (662 RE / 125 RE-free).
 
 Run:
 
@@ -176,11 +189,17 @@ Run:
 python3 -m src.build_merged_tc
 ```
 
-NEEDS (in `./data/`):
-- m-tcsum_nur_new.csv, sd_tc_data.csv, DS1+DS2.csv
-- literature_values_prepared.csv, combinded_tables.xlsx, MagneticMaterials_All.csv
+NEEDS:
+- raw sources in `./data/raw/` (fallback `./data/`): m-tcsum_nur_new.csv, sd_tc_data.csv,
+  DS1+DS2.csv, literature_values_prepared.csv, combinded_tables.csv (or .xlsx, needs
+  `openpyxl`), MagneticMaterials_All.csv
+- the curated split files in `./data/curated/` (`*_experimental.csv`, `*_simulated.csv`,
+  `_dropped_flagged_wrong.csv`)
 
-OUTPUT — `./data/merged_curie_temp.csv`, a plain CSV with columns:
+Options: `--raw-dir`, `--curated-dir`, `--out`.
+
+OUTPUT — `./data/merged_curie_temp.csv` (plus the subsets `merged_curie_temp_RE.csv` and
+`merged_curie_temp_RE-free.csv`), a plain CSV with columns:
 ```
 composition, Tc_sim, Tc_exp, contains_rare_earth, use_for_emb
 ```
@@ -541,88 +560,24 @@ All-Augm_combined_augmented_lgbm.onnx                         590.7
 ```
 
 ## 📈 Model Performance Comparison
-TODO: rewrite text
-**Best model per dataset** — curated re-build (November 2026), delta-learning
-experiment (`training_config.delta.yaml`: `delta_learning:true`, `re_features:true`, `cv:5`). 
-R², RMSE and MAE are **5-fold cross-validated means** on the reduced-formula-deduplicated data.
 
-# **Overview of all model results**
+**Best (deployed) model per dataset** — curated re-build (November 2026), delta-learning
+experiment (`training_config.delta.yaml`: `delta_learning:true`, `re_features:true`, `cv:5`),
+all five families (Linear, Random Forest, LightGBM, MLP, symbolic regression/PySR; SLURM job
+31932461). R², RMSE and MAE are **5-fold
+cross-validated means** on the reduced-formula-deduplicated **paired** data. The deployed
+models use **no augmentation** and **no embedding** (see the note below).
 
-I've organized your Curie-temperature prediction results into four main categories, keeping the Pairs and Augmented datasets separate and distinguishing models with and without embeddings.
+| Dataset       | Best model     | Embedding | R²    | RMSE [K] | MAE [K] |
+|---------------|----------------|-----------|-------|----------|---------|
+| All-Pairs     | Random Forest  | none      | 0.847 | 91.7     | 35.3    |
+| RE-Pairs      | Ridge (Linear) | none      | 0.894 | 51.1     | 19.6    |
+| RE-Free-Pairs | LightGBM       | none      | 0.599 | 182.8    | 118.5   |
 
-All R², RMSE and MAE values below are rounded to **3 decimals**. RMSE and MAE are in K.
-
-## **1. Pairs dataset — without embeddings**
-
-| Dataset       | Model | R²        | RMSE    | MAE    |
-| ------------- | ----- | --------- | ------- | ------ |
-| RE-Pairs      | FCNN  | **0.944** | 41.531  | 19.609 |
-| All-Pairs     | FCNN  | **0.903** | 80.430  | 41.017 |
-| RE-Free-Pairs | FCNN  | **0.693** | 136.514 | 79.485 |
-
-## **2. Pairs dataset — with embeddings**
-
-| Dataset       | Embedding | Model | R²        | RMSE    | MAE    |
-| ------------- | --------- | ----- | --------- | ------- | ------ |
-| RE-Pairs      | pca_8     | FCNN  | **0.937** | 46.726  | 24.512 |
-| All-Pairs     | pca_8     | FCNN  | **0.909** | 76.550  | 43.246 |
-| RE-Free-Pairs | pca_16    | RIDGE | **0.877** | 107.372 | 76.074 |
-
-## **3. Augmented dataset — without embeddings**
-
-These results distinguish three augmentation sources:
-
-| Augmentation | Dataset      | Model  | R²        | RMSE    | MAE    |
-| ------------ | ------------ | ------ | --------- | ------- | ------ |
-| Combined     | RE-Augm      | LGBM   | **0.962** | 52.343  | 16.013 |
-| Combined     | All-Augm     | LINEAR | **0.902** | 86.625  | 43.361 |
-| Combined     | RE-Free-Augm | FCNN   | **0.815** | 116.936 | 70.500 |
-| Tc_exp       | RE-Augm      | FCNN   | **0.969** | 46.240  | 15.747 |
-| Tc_exp       | All-Augm     | FCNN   | **0.888** | 89.790  | 41.036 |
-| Tc_exp       | RE-Free-Augm | LINEAR | **0.819** | 119.483 | 74.897 |
-| Tc_sim       | RE-Augm      | FCNN   | **0.923** | 57.728  | 16.406 |
-| Tc_sim       | All-Augm     | FCNN   | **0.893** | 90.729  | 41.469 |
-| Tc_sim       | RE-Free-Augm | FCNN   | **0.820** | 132.253 | 78.541 |
-
-## **4. Augmented dataset — with embeddings**
-
-| Augmentation | Dataset      | Embedding | Model | R²        | RMSE    | MAE    |
-| ------------ | ------------ | --------- | ----- | --------- | ------- | ------ |
-| Combined     | RE-Augm      | raw_200D  | LGBM  | **0.982** | 36.441  | 17.436 |
-| Combined     | All-Augm     | pca_32    | LGBM  | **0.934** | 69.916  | 36.329 |
-| Combined     | RE-Free-Augm | pca_16    | FCNN  | **0.853** | 104.625 | 64.053 |
-| Tc_exp       | RE-Augm      | raw_200D  | LGBM  | **0.979** | 38.976  | 19.212 |
-| Tc_exp       | All-Augm     | pca_32    | LGBM  | **0.945** | 61.970  | 33.248 |
-| Tc_exp       | RE-Free-Augm | pca_64    | LGBM  | **0.893** | 84.469  | 51.429 |
-| Tc_sim       | All-Augm     | pca_8     | FCNN  | **0.905** | 83.276  | 43.727 |
-| Tc_sim       | RE-Augm      | raw_200D  | FCNN  | **0.837** | 82.151  | 43.402 |
-| Tc_sim       | RE-Free-Augm | pca_8     | LASSO | **0.829** | 142.285 | 84.329 |
-
-## **5. Overall comparison — highest R² per dataset category**
-
-Selecting the highest R² from the results in sections 1–4:
-
-| Dataset       | Best configuration | Model | R²        | RMSE [K] | MAE [K] |
-| ------------- | ------------------ | ----- | --------- | -------- | ------- |
-| RE-Pairs      | No embedding       | FCNN  | **0.944** | 41.531   | 19.609  |
-| All-Pairs     | Embedding pca_8    | FCNN  | **0.909** | 76.550   | 43.246  |
-| RE-Free-Pairs | Embedding pca_16   | RIDGE | **0.877** | 107.372  | 76.074  |
-| RE-Augm       | Combined, raw_200D | LGBM  | **0.982** | 36.441   | 17.436  |
-| All-Augm      | Tc_exp, pca_32     | LGBM  | **0.945** | 61.970   | 33.248  |
-| RE-Free-Augm  | Tc_exp, pca_64     | LGBM  | **0.893** | 84.469   | 51.429  |
-
-## **Main observations**
-
-- **RE-Augm performs best overall:** The combined augmented dataset with raw_200D embeddings achieves R² = 0.982.
-- **Tc_exp augmentation is particularly strong:** It gives the best R² for All-Augm and RE-Free-Augm among the source-specific results.
-- **Embeddings improve All-Pairs:** The pca_8 FCNN outperforms the no-embedding FCNN in R².
-- **RE-Pairs performs strongly without embeddings:** Its R² is 0.944, slightly higher than the embedding-based result.
-- **RE-Free remains the most challenging subset:** Its best R² is lower than that of RE and All across both Pairs and Augmented datasets.
-
-> **RE-free is the hard case** (R² ≈ 0.687): after the UU provenance re-curation the RE-free
+> **RE-free is the hard case** (R² ≈ 0.60): after the UU provenance re-curation the RE-free
 > pairs shrink to 125 genuine simulation–experiment pairs whose correction ΔTc = Tc_exp − Tc_sim
 > carries a real, significant bias (median −50 K; simulation overestimates Tc). RE pairs sit near
-> the identity (ΔTc median 0, R² ≈ 0.942).
+> the identity (ΔTc median 0, R² ≈ 0.89).
 >
 > **The bootstrap augmentation does not improve held-out accuracy.** A naive cross-validation over
 > the pre-made mock-filled matrix inflates the augmented scores (synthetic rows leak into the test
@@ -632,23 +587,42 @@ Selecting the highest R² from the results in sections 1–4:
 > over the real pairs, regenerates the mock data inside each fold from the training pairs only, and
 > scores on held-out real pairs. Under that honest protocol augmentation leaves R² flat or slightly
 > lower on every split (e.g. RE-free **0.599 → ~0.56**), so the deployed models are the
-> non-augmented ("Pairs") models above. Embeddings likewise do not win on these small paired sets.
-> (SR/PySR and MLP were also evaluated on the curated data as baselines but are not deployed — SR
-> is not ONNX-exportable and MLP does not beat the fast trio.)
+> non-augmented ("Pairs") models above. The embedding alone (without augmentation) does not win on
+> these small paired sets either. MLP and SR/PySR were trained in the same run but rank below the
+> best of Linear / Random Forest / LightGBM on every split (and SR is not ONNX-exportable).
+>
+> **Exception — augmentation together with the embedding.** Under the same leakage-free protocol,
+> augmented data *with* the compound embedding does improve two splits: RE-Free **0.599 → 0.671**
+> (Tc_exp-augmented, MLP, PCA-64; 0.658 with combined augmentation, LightGBM, PCA-32) and All
+> **0.847 → 0.857** (Tc_exp-augmented, MLP, PCA-32); RE does not improve (0.892 vs 0.894). A check
+> confirmed this gain is genuine (no composition overlap between the real pairs and the mock pools;
+> a target-shuffle control collapses R² to strongly negative values; the gain holds in 5 of 5 folds).
+> It is plausibly the embedding letting the model exploit the Tc of the ~5–6 k real experiment-only
+> compositions. These models are nevertheless **not deployed**: the gain is modest, the embedding
+> needs a parseable stoichiometry (RE-Free pairs 125 → 100, so compounds with doping notation such
+> as `(Ba,F)2Mn2Se2O` cannot be served — often exactly the hard cases), and it would make the
+> RE-Free model differ in inputs from the All/RE models and the Ms sister model. See
+> `results/augmented_emb_comparison/augmented_emb_all_variants_best.csv`.
 
 ## Pairs Dataset
 
 | Model Family | Model  | Dataset       |    R² |   RMSE |    MAE |
 | ------------ | ------ | ------------- | ----: | -----: | -----: |
 | RandomForest | RF     | All-Pairs     | 0.847 |  91.70 |  35.30 |
+| MLP          | FCNN   | All-Pairs     | 0.844 |  92.70 |  36.58 |
 | LightGBM     | LGBM   | All-Pairs     | 0.844 |  92.67 |  39.29 |
 | Linear       | RIDGE  | All-Pairs     | 0.841 |  93.50 |  42.67 |
+| SymbolicRegression | PySR | All-Pairs | 0.835 |  95.21 |  43.40 |
 | Linear       | RIDGE  | RE-Pairs      | 0.894 |  51.14 |  19.63 |
+| MLP          | FCNN   | RE-Pairs      | 0.893 |  52.20 |  19.29 |
 | RandomForest | RF     | RE-Pairs      | 0.892 |  51.63 |  17.73 |
 | LightGBM     | LGBM   | RE-Pairs      | 0.892 |  51.52 |  18.38 |
+| SymbolicRegression | PySR | RE-Pairs  | 0.889 |  53.11 |  18.86 |
 | LightGBM     | LGBM   | RE-Free-Pairs | 0.599 | 182.78 | 118.51 |
 | RandomForest | RF     | RE-Free-Pairs | 0.585 | 185.91 | 127.03 |
+| MLP          | FCNN   | RE-Free-Pairs | 0.569 | 189.07 | 123.36 |
 | Linear       | LINEAR | RE-Free-Pairs | 0.569 | 188.61 | 126.04 |
+| SymbolicRegression | PySR | RE-Free-Pairs | 0.562 | 189.94 | 125.26 |
 
 
 ## Pairs Dataset — with Embedding
@@ -665,6 +639,7 @@ no-embedding model on every split, so the deployed models use no embedding.
 
 The full per-model / per-embedding comparison CSVs are written to
 `results/original_emb_comparison/` and `results/augmented[_emb]_comparison/`. The augmented
-variants are **not** tabulated as headline results here because their cross-validated gains do
-not survive the leakage-free evaluation (see the note under *Model Performance Comparison* and
-MaMMoS Deliverable 5.3 §2.1.1.2).
+variants are **not** tabulated as headline results here because they are not deployed: without
+the embedding, augmentation does not improve the leakage-free scores; with the embedding it does
+improve RE-Free and All, but those models are not deployed for the reasons given in the note under
+*Model Performance Comparison*.
