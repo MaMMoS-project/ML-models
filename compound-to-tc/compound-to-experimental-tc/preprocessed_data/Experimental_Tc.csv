@@ -248,7 +248,6 @@ AlFeCoSiNi,535.0,False
 AlFeNi2,500.0,False
 AlFeNiO4,666.395,False
 AlFeO3,282.5,False
-AlNi3,45.959999999999994,False
 AlNi3C,220.0,False
 AlVCo2,310.0,False
 AlVCu2,210.0,False
@@ -1825,7 +1824,6 @@ CmAs,88.0,False
 CmN,109.0,False
 CmP,73.0,False
 CmSb,162.0,False
-Co,1380.0,False
 Co(BRh2)3,150.0,False
 Co(C2N3)2,9.0,False
 Co(ReO3)2,32.375,False
@@ -2288,7 +2286,6 @@ CrGeTe3,62.3,False
 CrH15N6(ClO)2,76.0,False
 CrH20C14(Br2N)2,55.0,False
 CrH20C14(NCl2)2,37.0,False
-CrI3,58.0,False
 CrInCoS4,200.0,False
 CrInFeS4,170.0,False
 CrNi(CN)6,72.0,False
@@ -2296,7 +2293,6 @@ CrNi6,6.0,False
 CrNiAs,188.0,False
 CrNiO2,389.0,False
 CrNiP,141.775,False
-CrO2,395.0,False
 CrPt3,458.0,False
 CrS,303.0,False
 CrSb,300.0,False
@@ -3229,7 +3225,6 @@ EuLu2O4,8.5,True
 EuMg2Cu9,25.0,True
 EuMnO3,35.0,True
 EuNi2,139.0,True
-EuO,69.15,True
 EuPd,48.0,True
 EuPd2,82.25,True
 EuPt2,80.0,True
@@ -3245,7 +3240,6 @@ EuZnAu,51.1,True
 EuZnGa3,14.0,True
 EuZnPt,21.2,True
 F2,0.0,False
-Fe,1043.0,False
 Fe(BRh2)3,240.0,False
 Fe(BiSe2)2,450.0,False
 Fe(CoO2)2,531.5,False
@@ -3516,7 +3510,6 @@ Fe2As0.1P0.9,358.0,False
 Fe2As0.2P0.8,411.0,False
 Fe2As0.3P0.7,443.0,False
 Fe2As0.6P0.4,470.0,False
-Fe2B,1015.075,False
 Fe2B0.04P0.96,350.0,False
 Fe2B0.08P0.92,450.0,False
 Fe2B0.15P0.85,543.15,False
@@ -3550,7 +3543,6 @@ Fe2Co3B2P,209.0,False
 Fe2CoCO5F,793.0,False
 Fe2CoGe,912.5,False
 Fe2CoN,488.0,False
-Fe2CoO4,793.0,False
 Fe2CoSe4,88.0,False
 Fe2CoSi,1023.0,False
 Fe2Cu0.1Ni0.9O4,863.15,False
@@ -3571,7 +3563,6 @@ Fe2Ni2N,441.0,False
 Fe2Ni3,848.15,False
 Fe2NiGe,701.25,False
 Fe2NiNO5F,858.0,False
-Fe2NiO4,854.075,False
 Fe2NiP,430.0,False
 Fe2NiSe4,120.0,False
 Fe2O3,958.325,False
@@ -3628,14 +3619,12 @@ Fe3Cu,250.0,False
 Fe3Cu7,326.0,False
 Fe3Ge,695.0,False
 Fe3Ge2,457.0,False
-Fe3GeTe2,203.0,False
 Fe3N,575.0,False
 Fe3N1.22,420.0,False
 Fe3Ni2,641.575,False
 Fe3Ni2RhO8,720.0,False
 Fe3Ni7,673.15,False
 Fe3Ni9P4,120.0,False
-Fe3O4,854.65,False
 Fe3OsN,739.15,False
 Fe3P,716.0,False
 Fe3P3PbO13,21.7333333333333,False
@@ -3652,7 +3641,6 @@ Fe3Si0.8P0.2,750.0,False
 Fe3Si2Ni77B18,19.5,False
 Fe3SiNi37B9,82.78,False
 Fe3Sn,743.0,False
-Fe3Sn2,653.5,False
 Fe3W3N,110.0,False
 Fe4.35Co68.15Si12.5B15,599.65,False
 Fe4.35Co68.15Si15B12.5,630.0,False
@@ -4114,7 +4102,6 @@ GaFeNi2,430.0,False
 GaFeO3,220.0,False
 GaN,273.0,False
 GaNiSb,78.0,False
-Gd,293.0,True
 Gd(Al10Fe)2,86.0,True
 Gd(Al2Cr)4,8.0,True
 Gd(Al2Cu)4,32.0,True
@@ -4726,7 +4713,6 @@ Gd3Cr7Co22,359.0,True
 Gd3Er47Al100,13.0,True
 Gd3Fe,244.0,True
 Gd3Fe2,348.0,True
-Gd3Fe5O12,561.0,True
 Gd3FeCo,210.0,True
 Gd3Hf3AlCo3,109.0,True
 Gd3In,213.0,True
@@ -8566,7 +8552,6 @@ MnAlNi2,350.0,False
 MnAlRh2,95.0,False
 MnAlSi,100.0,False
 MnAlVCo,48.0,False
-MnAs,318.0,False
 MnAsPd,210.0,False
 MnAsRh,200.0,False
 MnAsRu,521.0,False
@@ -8574,7 +8559,6 @@ MnAu2,363.0,False
 MnAu4,363.0,False
 MnB2,143.0,False
 MnBPbO4,30.65,False
-MnBi,633.0,False
 MnBi2MoO6,44.0,False
 MnBiO3,103.75,False
 MnCdGeP2,315.0,False
@@ -9780,7 +9764,6 @@ NdYFeCo13B,1033.0,True
 NdZn2,24.0,True
 NdZr3(Fe22B)2,314.0,True
 NdZrFe22B,335.0,True
-Ni,627.4,False
 Ni(C2N3)2,21.0,False
 Ni(HO)2,9.75,False
 Ni(RhO2)2,360.0,False
@@ -11998,7 +11981,6 @@ SrCo3(P2O7)2,6.4,False
 SrCo6O11,25.0,False
 SrCoO3,268.0,False
 SrFe11CoO19,737.0,False
-SrFe12O19,732.5,False
 SrFe15O23,803.15,False
 SrFe3(PO4)3,42.0,False
 SrFe6NiO11,698.0,False
@@ -13481,7 +13463,6 @@ VFe3Si,591.0,False
 VFeCoCuNi,230.0,False
 VFeO3,455.0,False
 VGaCoRu,150.0,False
-VI3,50.2,False
 VO2,340.15,False
 VPt3,240.0,False
 VSO5,4.1,False
@@ -13931,7 +13912,6 @@ Y3Fe4.9Ni0.1O12,559.0,True
 Y3Fe4.9Sn0.1O12,533.0,True
 Y3Fe4Co7B4,552.0,True
 Y3Fe5(Co3B2)2,580.0,True
-Y3Fe5O12,555.15,True
 Y3Fe6Co5B4,587.0,True
 Y3Ga(FeO3)4,454.0,True
 Y3Ga0.5Fe4.5O12,490.0,True
@@ -14655,4 +14635,3 @@ ZrNF,120.0,False
 ZrNi5,647.0,False
 ZrO2,300.0,False
 ZrU3Sb5,135.0,False
-ZrZn2,28.25,False

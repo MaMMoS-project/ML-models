@@ -19,6 +19,15 @@ processes them (no further dropping here).
 Note: the experimental set is now LARGER than before, because the RE-free curation moved many
 values the public databases had mislabelled as "simulated" into the experimental split.
 
+Held-out validation compounds (added 2026-12-02):
+    Every compound of ``data/validation_reference.csv`` with a true Curie temperature
+    (``is_curie_temperature == yes``) is REMOVED from the training data (reduced-formula
+    match), so that the external validation in ``src/validate_reference_data.py`` is
+    genuinely out-of-sample. The removed rows are written to
+    ``preprocessed_data/excluded_validation_compounds.csv``. The non-scored control entries
+    (antiferromagnets = Neel T, nonmagnetic) are left untouched. ``--keep-validation``
+    restores the previous behaviour.
+
 Outputs (preprocessed_data/):
     Experimental_Tc_all.csv     composition, Tc_exp
     Experimental_Tc.csv         composition, Tc_exp, contains_re
@@ -32,6 +41,7 @@ Run from the project root (pinned env, pymatgen==2025.6.14):
     python src/process_tc_data.py
 """
 
+import argparse
 import glob
 import os
 
@@ -50,6 +60,7 @@ RARE_EARTH_ELEMENTS = [
 
 CURATED_DIR = "./data/curated"
 OUT_DIR = "./preprocessed_data"
+VALIDATION_REF = "./data/validation_reference.csv"
 
 
 # ---------------------------------------------------------------------------
@@ -132,10 +143,41 @@ def load_curated_experimental() -> tuple[pd.DataFrame, list]:
 
 
 # ---------------------------------------------------------------------------
+# Hold out the external validation compounds
+# ---------------------------------------------------------------------------
+
+def validation_compounds(path: str = VALIDATION_REF) -> pd.DataFrame:
+    """Reference compounds with a true Curie temperature, as reduced formulas."""
+    ref = pd.read_csv(path)
+    ref = ref[ref["is_curie_temperature"].astype(str).str.strip().str.lower() == "yes"].copy()
+    ref["composition"] = ref["formula"].apply(reduced_formula)
+    bad = ref[ref["composition"].isna()]
+    if len(bad):
+        raise SystemExit(f"Unparseable validation formulas: {list(bad['formula'])}")
+    return ref[["formula", "composition"]]
+
+
+def exclude_validation(df: pd.DataFrame, path: str = VALIDATION_REF):
+    """Remove the validation compounds from df; return (kept, removed)."""
+    held = validation_compounds(path)
+    mask = df["composition"].isin(set(held["composition"]))
+    removed = df[mask].merge(held, on="composition", how="left")
+    return df[~mask].reset_index(drop=True), removed
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--keep-validation", action="store_true",
+                        help="do NOT remove the validation compounds from the training data")
+    parser.add_argument("--out-dir", default=OUT_DIR, help=f"output directory (default {OUT_DIR})")
+    args = parser.parse_args()
+    out_dir = args.out_dir
+
     pool, files = load_curated_experimental()
     print(f"Experimental (curated) — pooled {len(pool)} rows from {len(files)} files:")
     for f in files:
@@ -145,16 +187,29 @@ def main() -> None:
     print(f"Experimental — total: {len(df_exp)}, "
           f"duplicates: {df_exp['composition'].duplicated().sum()}")
 
-    os.makedirs(OUT_DIR, exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)
+    excl_path = os.path.join(out_dir, "excluded_validation_compounds.csv")
+    if args.keep_validation:
+        print("Validation compounds KEPT in the training data (--keep-validation)")
+        if os.path.exists(excl_path):
+            os.remove(excl_path)
+    else:
+        df_exp, removed = exclude_validation(df_exp)
+        removed[["formula", "composition", "Tc_exp", "contains_re"]].to_csv(excl_path, index=False)
+        print(f"Removed {len(removed)} validation compounds from the training data "
+              f"(see {excl_path}): {', '.join(removed['formula'])}")
+        print(f"Experimental — after hold-out: {len(df_exp)} "
+              f"(RE {int(df_exp['contains_re'].sum())}, RE-free {int((~df_exp['contains_re']).sum())})")
+
     df_exp.drop(columns="contains_re").to_csv(
-        os.path.join(OUT_DIR, "Experimental_Tc_all.csv"), index=False)
-    df_exp.to_csv(os.path.join(OUT_DIR, "Experimental_Tc.csv"), index=False)  # keeps contains_re
+        os.path.join(out_dir, "Experimental_Tc_all.csv"), index=False)
+    df_exp.to_csv(os.path.join(out_dir, "Experimental_Tc.csv"), index=False)  # keeps contains_re
 
     df_exp_re, df_exp_re_free = split_re(df_exp)
-    df_exp_re.to_csv(os.path.join(OUT_DIR, "Experimental_Tc_RE.csv"), index=False)
-    df_exp_re_free.to_csv(os.path.join(OUT_DIR, "Experimental_Tc_RE-Free.csv"), index=False)
+    df_exp_re.to_csv(os.path.join(out_dir, "Experimental_Tc_RE.csv"), index=False)
+    df_exp_re_free.to_csv(os.path.join(out_dir, "Experimental_Tc_RE-Free.csv"), index=False)
 
-    print(f"Wrote Experimental_Tc_all / Experimental_Tc / _RE / _RE-Free to {OUT_DIR}")
+    print(f"Wrote Experimental_Tc_all / Experimental_Tc / _RE / _RE-Free to {out_dir}")
 
 
 if __name__ == "__main__":
