@@ -15,13 +15,21 @@ v0.2
 > The experimental side now contains **measured Ms only** (literature values,
 > Bhandari I/XIII, NEMAD; Materials Project excluded); the simulated side is DFT
 > (OQMD, Bhandari XII, energy-filtered Materials Project). This leaves
-> **473 genuine experiment–simulation pairs (206 RE / 267 RE-free)**, and honest
-> cross-validated R² of ≈0.3–0.55. All results below are from this dataset.
+> **483 genuine experiment–simulation pairs (209 RE / 274 RE-free)**, and honest
+> cross-validated R² of ≈0.3–0.56. All results below are from this dataset
+> (SLURM job 33210723, `run_1node-RE-delta.sh`, 2026-12-02).
+>
+> **Experimental data (2026-12-02):** the NEMAD extraction was regenerated
+> (`extract_ms.py --z-anchor`) and `preprocessed_data/Experimental_Ms_*.csv` rebuilt with
+> `--keep-validation` (validation compounds are kept here; they are only held out of the
+> compound-to-ms surrogates): 4,571 measured compounds, 483 pairs (previously 4,464 / 473,
+> job 33161634; inputs in `backup-2026-12-02-before-nemad-regeneration/`). A first rerun
+> without `--z-anchor` (job 33209310, `run-33209310-wrong-no-z-anchor/`) is invalid.
 >
 > **Simulated data (2026-11-30):** `preprocessed_data/Simulated_Ms_*.csv` are copies of the
 > current compound-to-simulated-ms output, where each Materials Project compound keeps all
 > ferromagnetic entries and is reduced to their median (56,748 compounds). The pair count
-> is unchanged; 59 of the 473 pairs (12 RE) have a different simulated value than in the
+> was unchanged at that time; 59 of the 473 pairs (12 RE) had a different simulated value than in the
 > previous run (job 32148042, archived in `results-job32148042-oldMPrule/` with its inputs
 > in `preprocessed_data-oldMPrule/`).
 
@@ -140,7 +148,7 @@ style cluster_3 fill:#F4F6F7,stroke:#5D6D7E,stroke-width:2px
 
 Models trained: Symbolic Regression (PySR), Linear (LASSO / Ridge / OLS), Random Forest, LightGBM, FCNN/MLP.
 
-Datasets: All pairs (473), RE-only (rare-earth compounds, 206), RE-free (not containing RE elements, 267).
+Datasets: All pairs (483), RE-only (rare-earth compounds, 209), RE-free (not containing RE elements, 274).
 
 All models operate in log1p-space, and R²/RMSE/MAE are reported in `log1p(Ms_exp)` space.
 
@@ -171,20 +179,20 @@ This reads the two preprocessed per-compound tables in `preprocessed_data/`:
 
 | File | Content | Sources |
 |---|---|---|
-| `Experimental_Ms_all.csv` | measured Ms (4,464 compounds) | literature values, Bhandari I/XIII, NEMAD — **Materials Project excluded** |
+| `Experimental_Ms_all.csv` | measured Ms (4,571 compounds) | literature values, Bhandari I/XIII, NEMAD — **Materials Project excluded** |
 | `Simulated_Ms_all.csv` | DFT Ms (56,748 compounds) | OQMD, Bhandari XII, energy-filtered Materials Project |
 
 Both sides are re-keyed to the pymatgen reduced formula, duplicates are reduced with a
-single median, and the tables are outer-merged: 60,739 compounds, of which 473 have
-both values (the pairs), 56,275 are simulation-only and 3,991 experiment-only. The raw
+single median, and the tables are outer-merged: 60,836 compounds, of which 483 have
+both values (the pairs), 56,265 are simulation-only and 4,088 experiment-only. The raw
 provenance files are kept in `data/raw/` but are not read by the pipeline. The step
 only needs to be re-run when `preprocessed_data/` changes.
 
 ### Statistical checks (written to `logs/augment_data.txt`)
 
 **RE vs RE-free.** A two-sample KS test on the log-space deltas
-`log1p(Ms_exp) − log1p(Ms_sim)` of the 473 pairs gives D = 0.189, p = 4.0·10⁻⁴
-(RE: mean −0.06, std 1.01, n = 206; RE-free: mean −0.32, std 0.67, n = 267). The two
+`log1p(Ms_exp) − log1p(Ms_sim)` of the 483 pairs gives D = 0.189, p = 3.6·10⁻⁴
+(RE: mean −0.05, std 1.01, n = 209; RE-free: mean −0.31, std 0.66, n = 274). The two
 groups have different error distributions, which justifies separate models.
 
 **Augmentation validation.** The augmented delta distribution is compared with the
@@ -193,12 +201,12 @@ which avoids the sample-size artefact of a plain KS test) and the Wasserstein di
 
 | Phase | Split | n orig | n augm | KS D | subsample p (median) | Wasserstein (normalised) |
 |---|---|---:|---:|---:|---:|---:|
-| 1 (sim-only → mock exp) | All | 473 | 56,748 | 0.0058 | 0.920 | 0.0099 (0.0118) |
-| | RE | 206 | 19,974 | 0.0079 | 0.932 | 0.0111 (0.0111) |
-| | RE-free | 267 | 36,774 | 0.0053 | 0.951 | 0.0076 (0.0115) |
-| 3 (combined) | All | 473 | 60,739 | 0.0049 | 0.920 | 0.0082 (0.0097) |
-| | RE | 206 | 22,775 | 0.0054 | 0.932 | 0.0098 (0.0097) |
-| | RE-free | 267 | 37,964 | 0.0057 | 0.910 | 0.0081 (0.0122) |
+| 1 (sim-only → mock exp) | All | 483 | 56,748 | 0.0033 | 0.849 | 0.0041 (0.0049) |
+| | RE | 209 | 19,974 | 0.0038 | 0.935 | 0.0074 (0.0074) |
+| | RE-free | 274 | 36,774 | 0.0034 | 0.918 | 0.0033 (0.0049) |
+| 3 (combined) | All | 483 | 60,836 | 0.0030 | 0.926 | 0.0035 (0.0041) |
+| | RE | 209 | 22,825 | 0.0052 | 0.882 | 0.0083 (0.0083) |
+| | RE-free | 274 | 38,011 | 0.0031 | 0.918 | 0.0027 (0.0040) |
 
 H0 (same distribution) is not rejected for any split. Note what this does and does not
 show: the bootstrap reproduces the *marginal* delta distribution of the pairs. It does
@@ -295,7 +303,7 @@ python3 -m src.training_pairs --ms-threshold 50000 --delta-learning
 Historic measurement, **previous (Materials-Project-contaminated) dataset only**, test
 R²: MLP on RE + embeddings 0.74 → 0.82, MLP on All + embeddings 0.83 → 0.89, Symbolic
 Regression on RE 0.41 → 0.47 (`report_improvement_steps_for_results.txt`). The
-delta-vs-direct ablation has not been repeated on the genuine 473-pair dataset. Note: Symbolic
+delta-vs-direct ablation has not been repeated on the genuine 483-pair dataset. Note: Symbolic
 Regression requires PySR installed in the run environment, otherwise its rows are
 silently skipped.
 
@@ -345,8 +353,13 @@ R², RE pairs, no embedding, delta target): RandomForest 0.47 → 0.85, Ridge 0.
 These numbers do not carry over to the genuine dataset and the with/without ablation
 has not been repeated on it. What the current run does show is consistent with the
 features carrying most of the usable signal for RE compounds: with `--re-features`,
-RandomForest on RE pairs reaches the same R² with and without embeddings (0.532 with pca_8 vs
-0.533 without). The companion diagnostic is `python3 -m src.residual_diagnostic`.
+RandomForest on RE pairs reaches nearly the same R² with and without embeddings (0.559 with pca_8 vs
+0.549 without). The companion diagnostic is `python3 -m src.residual_diagnostic`.
+
+To enable for a full run, the SLURM scripts expose an `RE_FEATURES` variable
+(`run_1node-RE-delta.sh` sets it to `--re-features` by default; `run_1node-RE.sh`
+leaves it empty). The `s_state_fraction` feature is part of `--re-features` — no
+separate flag is needed.
 
 ### `--cv N`
 
@@ -375,6 +388,8 @@ python3 -m src.training_pairs --cv 5 --delta-learning --re-features   # recommen
 python3 -m src.training_pairs                                          # single split (default)
 ```
 
+The SLURM scripts expose a `CV` variable (`run_1node-RE-delta.sh` sets `--cv 5`).
+
 ### `--scaler {standard,none}`
 
 Accepted by: `training_pairs`, `training_augmented`, `training_pairs_emb`,
@@ -400,6 +415,9 @@ python3 -m src.training_pairs --scaler standard   # default
 python3 -m src.training_pairs --scaler none       # unscaled features
 ```
 
+The SLURM script exposes a `SCALER` variable (`run_1node-RE-delta.sh` sets
+`--scaler standard`).
+
 ## Outputs
 
 | Path | Contents |
@@ -413,7 +431,8 @@ python3 -m src.training_pairs --scaler none       # unscaled features
 | `logs/` | Per-stage stdout logs |
 
 `./clean.sh` removes everything a pipeline run generates (`outputs/`, `results/`,
-`figures/`, `data/merged_df_python.csv`, `logs/*.txt`) and keeps the inputs; `-n` lists what would be removed, `-y` skips the confirmation.
+`figures/`, `data/merged_df_python.csv`, `logs/*.txt`) and keeps the inputs and the
+SLURM output files; `-n` lists what would be removed, `-y` skips the confirmation.
 
 ## Source layout
 
@@ -443,7 +462,7 @@ src/
 ## Results
 
 Run configuration: `run_1node-RE-delta.sh` — `--ms-threshold 50000 --delta-learning
---re-features --cv 5 --scaler standard`. All numbers are **5-fold
+--re-features --cv 5 --scaler standard` (SLURM job 33210723, 2026-12-02). All numbers are **5-fold
 cross-validated means** in `log1p(Ms_exp)` space (the delta prediction is added back
 to `log1p(Ms_sim)` before the metrics are computed). Full tables including the
 fold standard deviations are in `results/*_comparison/`.
@@ -452,25 +471,25 @@ fold standard deviations are in `results/*_comparison/`.
 
 | Split | Pairs, no embedding | Pairs + embedding | Augmented, no embedding | Augmented + embedding |
 |---|---|---|---|---|
-| All | 0.427 (MLP) | **0.466** (RF, pca_8) | 0.395 (LGBM) | 0.398 (LGBM, raw_200D) |
-| RE | **0.533** (RF) | 0.532 (RF, pca_8) | 0.292 (LGBM) | 0.302 (LGBM, pca_8) |
-| RE-free | 0.305 (Ridge) | **0.344** (Ridge, pca_16) | 0.551 (MLP) | 0.551 (LGBM, pca_16) |
+| All | 0.435 (LGBM) | **0.441** (RF, pca_8) | 0.409 (LGBM) | 0.412 (LGBM, raw_200D) |
+| RE | 0.549 (RF) | **0.559** (RF, pca_8) | 0.305 (LGBM) | 0.313 (LGBM, pca_8) |
+| RE-free | 0.318 (OLS) | **0.356** (LASSO, pca_16) | 0.544 (MLP) | 0.544 (LGBM, raw_200D) |
 
 - **The correction is much harder than the previous numbers suggested.** With genuine
   measured data the best pairs models explain about half of the variance for RE
   compounds and about a third for RE-free compounds; the old R² of 0.77–0.90 was an
   artefact of DFT-vs-DFT pairs.
-- **Tree ensembles lead on pairs** (RandomForest for RE and All, with fold std ≈ 0.05).
-  Embeddings help the tree models on the All split (LightGBM 0.41 → 0.44, RandomForest
-  0.35 → 0.47) and RE-free slightly (Ridge 0.31 → 0.34), and add nothing for RE once
-  the RE physics features are present.
-- **Symbolic regression is weak on 473 pairs** (PySR: 0.15 All, 0.06 RE, each with a
-  fold standard deviation of about 0.10; 0.30 RE-free, where it finds a linear law in
-  `log1p(Ms_sim)`). PySR is not seeded, so its result varies between runs (RE: 0.01 and
-  0.09 in earlier runs).
+- **Tree ensembles lead on pairs** (RandomForest for RE and All, with fold std ≈ 0.07–0.10).
+  Embeddings help the RandomForest on the All split (0.37 → 0.44) and the linear models on
+  RE-free slightly (OLS 0.32 → LASSO pca_16 0.36; Ridge pca_16 0.355 is tied), and add
+  little for RE once the RE physics features are present (RF 0.549 → 0.559).
+- **Symbolic regression is weak on 483 pairs** (PySR: 0.17 All, 0.11 RE, each with a
+  fold standard deviation of about 0.09; 0.32 RE-free, where it finds a linear law in
+  `log1p(Ms_sim)`: `log1p(Ms_exp) = 0.68·log1p(Ms_sim) + 3.86`). PySR is not seeded, so its
+  result varies between runs (RE: 0.01, 0.06 and 0.09 in earlier runs).
 - **The MLP is competitive without embeddings and unstable with them.** With
-  standardised inputs it reaches 0.43 (All), 0.49 (RE) and 0.27 (RE-free) without
-  embeddings; with the 32-D, 64-D and 200-D embeddings it overfits (0.15–0.30). The
+  standardised inputs it reaches 0.41 (All), 0.54 (RE) and 0.26 (RE-free) without
+  embeddings; with the 32-D, 64-D and 200-D embeddings it overfits (0.12–0.30). The
   MLP is not seeded; its R² moves by up to ±0.07 between otherwise identical runs.
 - **Effect of `--scaler standard`** (measured on the previous simulated data: job
   32148042 compared with the unscaled run, job 32130174, archived in
@@ -484,7 +503,7 @@ fold standard deviations are in `results/*_comparison/`.
 - **Pairs and augmented R² are not directly comparable.** Augmented models are
   cross-validated on the augmented set, where about 99 % of the targets are bootstrap
   mock values drawn independently of composition. On that set all model families
-  converge to nearly the same R² (e.g. RE-free 0.51–0.55, RE 0.27–0.30).
+  converge to nearly the same R² (e.g. RE-free 0.51–0.54, RE 0.29–0.31).
 - **Augmentation does not help on measured data.** In a leakage-free evaluation
   (`python3 deliverable_ms_analysis.py leakfree`: folds over the real pairs only, mock
   rows regenerated per fold from the training pairs, scored on held-out real pairs,
@@ -492,201 +511,203 @@ fold standard deviations are in `results/*_comparison/`.
 
   | Split | Model | Pairs only | + augmentation |
   |---|---|---:|---:|
-  | RE | RandomForest | 0.53 | −0.13 |
-  | RE | LightGBM | 0.49 | −0.20 |
-  | RE-free | OLS | 0.31 | 0.21 |
-  | RE-free | LightGBM | 0.27 | 0.20 |
-  | All | LightGBM | 0.41 | −0.04 |
+  | RE | RandomForest | 0.55 | −0.20 |
+  | RE | LightGBM | 0.44 | −0.17 |
+  | RE-free | OLS | 0.32 | 0.21 |
+  | RE-free | LightGBM | 0.28 | 0.20 |
+  | All | LightGBM | 0.44 | −0.05 |
 
   The mock corrections are independent of the compound: the Spearman correlation
-  between the correction and `log1p(Ms_sim)` is −0.47 (RE) / −0.33 (RE-free) in the real
-  pairs but only −0.10 / −0.02 in the augmented sets. The pairs models are the ones
+  between the correction and `log1p(Ms_sim)` is −0.48 (RE) / −0.34 (RE-free) in the real
+  pairs but only −0.09 / −0.02 in the augmented sets. The pairs models are the ones
   to use.
 
 `deliverable_ms_analysis.py` also provides `stats` (distribution statistics) and
-`parity` (out-of-fold parity figures of the best pairs models, written to `figures/`).
+`parity` (out-of-fold parity figures of the best pairs models, written to `figures/`:
+RE RandomForest pca_8, RE-free LASSO pca_16 — run with pandas ≥ 3 since the pickles in
+`outputs/` are written by the HPC environment).
 
-### Pairs dataset (473 pairs: 206 RE / 267 RE-free)
+### Pairs dataset (483 pairs: 209 RE / 274 RE-free)
 
 | Model Family       | Model  | Dataset       | Embedding |        R² |      RMSE |       MAE |
 | ------------------ | ------ | ------------- | --------- | --------: | --------: | --------: |
-| RandomForest | RF | All-Pairs | pca_8 | **0.466** | **0.592** | **0.448** |
-| RandomForest | RF | All-Pairs | pca_16 | 0.455 | 0.598 | 0.455 |
-| LightGBM | LGBM | All-Pairs | pca_8 | 0.444 | 0.604 | 0.466 |
-| LightGBM | LGBM | All-Pairs | pca_16 | 0.437 | 0.608 | 0.472 |
-| RandomForest | RF | All-Pairs | pca_32 | 0.435 | 0.608 | 0.468 |
-| MLP | FCNN | All-Pairs | – | 0.427 | 0.614 | 0.480 |
-| LightGBM | LGBM | All-Pairs | pca_32 | 0.418 | 0.618 | 0.484 |
-| RandomForest | RF | All-Pairs | raw_200D | 0.414 | 0.618 | 0.477 |
-| LightGBM | LGBM | All-Pairs | – | 0.414 | 0.621 | 0.477 |
-| RandomForest | RF | All-Pairs | pca_64 | 0.410 | 0.622 | 0.484 |
-| MLP | FCNN | All-Pairs | pca_16 | 0.409 | 0.622 | 0.486 |
-| LightGBM | LGBM | All-Pairs | raw_200D | 0.409 | 0.622 | 0.481 |
-| LightGBM | LGBM | All-Pairs | pca_64 | 0.391 | 0.633 | 0.498 |
-| MLP | FCNN | All-Pairs | pca_8 | 0.364 | 0.646 | 0.503 |
-| RandomForest | RF | All-Pairs | – | 0.348 | 0.654 | 0.501 |
-| Linear | LASSO | All-Pairs | pca_8 | 0.343 | 0.658 | 0.532 |
-| Linear | LASSO | All-Pairs | pca_16 | 0.333 | 0.663 | 0.539 |
-| Linear | LASSO | All-Pairs | pca_32 | 0.313 | 0.672 | 0.545 |
-| Linear | LASSO | All-Pairs | raw_200D | 0.307 | 0.675 | 0.546 |
-| Linear | LASSO | All-Pairs | – | 0.295 | 0.681 | 0.548 |
-| MLP | FCNN | All-Pairs | raw_200D | 0.295 | 0.680 | 0.523 |
-| Linear | LASSO | All-Pairs | pca_64 | 0.288 | 0.685 | 0.539 |
-| MLP | FCNN | All-Pairs | pca_32 | 0.232 | 0.705 | 0.527 |
-| SymbolicRegression | PySR | All-Pairs | – | 0.153 | 0.747 | 0.571 |
-| MLP | FCNN | All-Pairs | pca_64 | 0.149 | 0.745 | 0.579 |
-| Linear | RIDGE | RE-Free-Pairs | pca_16 | **0.344** | **0.601** | **0.467** |
-| Linear | RIDGE | RE-Free-Pairs | pca_8 | 0.320 | 0.612 | 0.473 |
-| Linear | RIDGE | RE-Free-Pairs | – | 0.305 | 0.619 | 0.479 |
-| SymbolicRegression | PySR | RE-Free-Pairs | – | 0.305 | 0.620 | 0.480 |
-| RandomForest | RF | RE-Free-Pairs | pca_8 | 0.303 | 0.618 | 0.472 |
-| RandomForest | RF | RE-Free-Pairs | pca_16 | 0.302 | 0.619 | 0.471 |
-| Linear | LASSO | RE-Free-Pairs | raw_200D | 0.300 | 0.620 | 0.475 |
-| LightGBM | LGBM | RE-Free-Pairs | pca_16 | 0.295 | 0.623 | 0.469 |
-| MLP | FCNN | RE-Free-Pairs | pca_8 | 0.288 | 0.624 | 0.479 |
-| LightGBM | LGBM | RE-Free-Pairs | pca_8 | 0.287 | 0.625 | 0.478 |
-| LightGBM | LGBM | RE-Free-Pairs | raw_200D | 0.285 | 0.625 | 0.477 |
-| Linear | LASSO | RE-Free-Pairs | pca_32 | 0.285 | 0.627 | 0.477 |
-| RandomForest | RF | RE-Free-Pairs | raw_200D | 0.282 | 0.626 | 0.475 |
-| Linear | LASSO | RE-Free-Pairs | pca_64 | 0.275 | 0.630 | 0.479 |
-| LightGBM | LGBM | RE-Free-Pairs | pca_32 | 0.274 | 0.631 | 0.476 |
-| RandomForest | RF | RE-Free-Pairs | pca_32 | 0.273 | 0.630 | 0.478 |
-| LightGBM | LGBM | RE-Free-Pairs | pca_64 | 0.271 | 0.632 | 0.487 |
-| LightGBM | LGBM | RE-Free-Pairs | – | 0.270 | 0.635 | 0.485 |
-| MLP | FCNN | RE-Free-Pairs | – | 0.268 | 0.635 | 0.482 |
-| RandomForest | RF | RE-Free-Pairs | pca_64 | 0.257 | 0.637 | 0.482 |
-| RandomForest | RF | RE-Free-Pairs | – | 0.255 | 0.642 | 0.493 |
-| MLP | FCNN | RE-Free-Pairs | pca_16 | 0.245 | 0.643 | 0.499 |
-| MLP | FCNN | RE-Free-Pairs | pca_64 | 0.188 | 0.660 | 0.499 |
-| MLP | FCNN | RE-Free-Pairs | raw_200D | 0.185 | 0.669 | 0.516 |
-| MLP | FCNN | RE-Free-Pairs | pca_32 | 0.150 | 0.682 | 0.521 |
-| RandomForest | RF | RE-Pairs | – | **0.533** | **0.594** | **0.445** |
-| RandomForest | RF | RE-Pairs | pca_8 | 0.532 | 0.592 | 0.443 |
-| RandomForest | RF | RE-Pairs | pca_16 | 0.516 | 0.603 | 0.451 |
-| RandomForest | RF | RE-Pairs | pca_32 | 0.502 | 0.611 | 0.460 |
-| LightGBM | LGBM | RE-Pairs | raw_200D | 0.499 | 0.615 | 0.451 |
-| RandomForest | RF | RE-Pairs | raw_200D | 0.497 | 0.617 | 0.476 |
-| RandomForest | RF | RE-Pairs | pca_64 | 0.491 | 0.618 | 0.470 |
-| LightGBM | LGBM | RE-Pairs | – | 0.489 | 0.618 | 0.465 |
-| MLP | FCNN | RE-Pairs | – | 0.485 | 0.623 | 0.485 |
-| LightGBM | LGBM | RE-Pairs | pca_32 | 0.480 | 0.627 | 0.465 |
-| LightGBM | LGBM | RE-Pairs | pca_16 | 0.472 | 0.633 | 0.470 |
-| LightGBM | LGBM | RE-Pairs | pca_8 | 0.469 | 0.630 | 0.466 |
-| LightGBM | LGBM | RE-Pairs | pca_64 | 0.456 | 0.638 | 0.486 |
-| Linear | LASSO | RE-Pairs | pca_16 | 0.425 | 0.659 | 0.544 |
-| MLP | FCNN | RE-Pairs | pca_8 | 0.410 | 0.665 | 0.528 |
-| Linear | LASSO | RE-Pairs | pca_8 | 0.394 | 0.677 | 0.557 |
-| Linear | LASSO | RE-Pairs | pca_64 | 0.382 | 0.685 | 0.561 |
-| MLP | FCNN | RE-Pairs | pca_16 | 0.375 | 0.682 | 0.529 |
-| Linear | LASSO | RE-Pairs | pca_32 | 0.353 | 0.701 | 0.579 |
-| Linear | LASSO | RE-Pairs | raw_200D | 0.351 | 0.699 | 0.568 |
-| Linear | RIDGE | RE-Pairs | – | 0.313 | 0.721 | 0.594 |
-| MLP | FCNN | RE-Pairs | pca_32 | 0.283 | 0.733 | 0.558 |
-| MLP | FCNN | RE-Pairs | pca_64 | 0.214 | 0.771 | 0.584 |
-| MLP | FCNN | RE-Pairs | raw_200D | 0.192 | 0.776 | 0.582 |
-| SymbolicRegression | PySR | RE-Pairs | – | 0.060 | 0.844 | 0.692 |
+| RandomForest | RF | All-Pairs | pca_8 | **0.441** | **0.596** | **0.456** |
+| LightGBM | LGBM | All-Pairs | pca_8 | 0.438 | 0.600 | 0.465 |
+| LightGBM | LGBM | All-Pairs | – | 0.435 | 0.603 | 0.467 |
+| RandomForest | RF | All-Pairs | pca_16 | 0.428 | 0.602 | 0.463 |
+| LightGBM | LGBM | All-Pairs | pca_32 | 0.419 | 0.610 | 0.478 |
+| RandomForest | RF | All-Pairs | pca_32 | 0.418 | 0.608 | 0.472 |
+| LightGBM | LGBM | All-Pairs | raw_200D | 0.416 | 0.610 | 0.477 |
+| RandomForest | RF | All-Pairs | pca_64 | 0.407 | 0.616 | 0.481 |
+| MLP | FCNN | All-Pairs | – | 0.406 | 0.619 | 0.489 |
+| LightGBM | LGBM | All-Pairs | pca_16 | 0.406 | 0.613 | 0.473 |
+| RandomForest | RF | All-Pairs | raw_200D | 0.402 | 0.617 | 0.482 |
+| MLP | FCNN | All-Pairs | pca_8 | 0.399 | 0.619 | 0.484 |
+| LightGBM | LGBM | All-Pairs | pca_64 | 0.395 | 0.623 | 0.492 |
+| MLP | FCNN | All-Pairs | pca_16 | 0.371 | 0.633 | 0.492 |
+| RandomForest | RF | All-Pairs | – | 0.370 | 0.631 | 0.486 |
+| Linear | RIDGE | All-Pairs | pca_8 | 0.331 | 0.653 | 0.526 |
+| Linear | LASSO | All-Pairs | pca_16 | 0.319 | 0.658 | 0.532 |
+| Linear | LASSO | All-Pairs | – | 0.294 | 0.674 | 0.544 |
+| Linear | LASSO | All-Pairs | pca_32 | 0.294 | 0.670 | 0.539 |
+| Linear | LASSO | All-Pairs | raw_200D | 0.287 | 0.674 | 0.542 |
+| MLP | FCNN | All-Pairs | pca_32 | 0.275 | 0.680 | 0.516 |
+| Linear | LASSO | All-Pairs | pca_64 | 0.274 | 0.683 | 0.537 |
+| MLP | FCNN | All-Pairs | raw_200D | 0.237 | 0.702 | 0.538 |
+| SymbolicRegression | PySR | All-Pairs | – | 0.166 | 0.736 | 0.570 |
+| MLP | FCNN | All-Pairs | pca_64 | 0.126 | 0.748 | 0.572 |
+| Linear | LASSO | RE-Free-Pairs | pca_16 | **0.356** | **0.600** | **0.476** |
+| Linear | LASSO | RE-Free-Pairs | pca_8 | 0.344 | 0.605 | 0.472 |
+| RandomForest | RF | RE-Free-Pairs | pca_8 | 0.329 | 0.607 | 0.460 |
+| Linear | LINEAR | RE-Free-Pairs | – | 0.318 | 0.618 | 0.478 |
+| SymbolicRegression | PySR | RE-Free-Pairs | – | 0.318 | 0.618 | 0.478 |
+| RandomForest | RF | RE-Free-Pairs | pca_32 | 0.312 | 0.617 | 0.472 |
+| LightGBM | LGBM | RE-Free-Pairs | pca_8 | 0.306 | 0.622 | 0.477 |
+| Linear | LASSO | RE-Free-Pairs | raw_200D | 0.304 | 0.621 | 0.475 |
+| LightGBM | LGBM | RE-Free-Pairs | raw_200D | 0.302 | 0.621 | 0.474 |
+| Linear | RIDGE | RE-Free-Pairs | pca_32 | 0.301 | 0.623 | 0.484 |
+| MLP | FCNN | RE-Free-Pairs | pca_16 | 0.297 | 0.624 | 0.470 |
+| Linear | RIDGE | RE-Free-Pairs | pca_64 | 0.291 | 0.623 | 0.483 |
+| LightGBM | LGBM | RE-Free-Pairs | pca_32 | 0.284 | 0.630 | 0.485 |
+| RandomForest | RF | RE-Free-Pairs | pca_16 | 0.277 | 0.629 | 0.473 |
+| LightGBM | LGBM | RE-Free-Pairs | – | 0.276 | 0.634 | 0.486 |
+| RandomForest | RF | RE-Free-Pairs | – | 0.273 | 0.636 | 0.484 |
+| LightGBM | LGBM | RE-Free-Pairs | pca_16 | 0.264 | 0.637 | 0.490 |
+| MLP | FCNN | RE-Free-Pairs | – | 0.262 | 0.643 | 0.487 |
+| LightGBM | LGBM | RE-Free-Pairs | pca_64 | 0.248 | 0.645 | 0.495 |
+| MLP | FCNN | RE-Free-Pairs | pca_8 | 0.245 | 0.652 | 0.499 |
+| RandomForest | RF | RE-Free-Pairs | raw_200D | 0.237 | 0.643 | 0.493 |
+| MLP | FCNN | RE-Free-Pairs | raw_200D | 0.235 | 0.652 | 0.492 |
+| MLP | FCNN | RE-Free-Pairs | pca_32 | 0.209 | 0.657 | 0.495 |
+| MLP | FCNN | RE-Free-Pairs | pca_64 | 0.196 | 0.664 | 0.500 |
+| RandomForest | RF | RE-Free-Pairs | pca_64 | 0.186 | 0.664 | 0.508 |
+| RandomForest | RF | RE-Pairs | pca_8 | **0.559** | **0.573** | **0.435** |
+| RandomForest | RF | RE-Pairs | – | 0.549 | 0.582 | 0.434 |
+| LightGBM | LGBM | RE-Pairs | pca_8 | 0.548 | 0.579 | 0.427 |
+| MLP | FCNN | RE-Pairs | – | 0.541 | 0.587 | 0.447 |
+| LightGBM | LGBM | RE-Pairs | pca_16 | 0.530 | 0.593 | 0.444 |
+| LightGBM | LGBM | RE-Pairs | pca_32 | 0.515 | 0.602 | 0.456 |
+| MLP | FCNN | RE-Pairs | pca_8 | 0.508 | 0.608 | 0.459 |
+| LightGBM | LGBM | RE-Pairs | raw_200D | 0.507 | 0.606 | 0.465 |
+| RandomForest | RF | RE-Pairs | pca_32 | 0.472 | 0.627 | 0.472 |
+| RandomForest | RF | RE-Pairs | pca_16 | 0.467 | 0.630 | 0.470 |
+| LightGBM | LGBM | RE-Pairs | pca_64 | 0.445 | 0.643 | 0.498 |
+| LightGBM | LGBM | RE-Pairs | – | 0.443 | 0.636 | 0.458 |
+| MLP | FCNN | RE-Pairs | pca_16 | 0.442 | 0.646 | 0.498 |
+| RandomForest | RF | RE-Pairs | pca_64 | 0.436 | 0.648 | 0.487 |
+| Linear | LASSO | RE-Pairs | pca_8 | 0.369 | 0.686 | 0.562 |
+| Linear | RIDGE | RE-Pairs | pca_16 | 0.364 | 0.687 | 0.566 |
+| RandomForest | RF | RE-Pairs | raw_200D | 0.364 | 0.687 | 0.513 |
+| Linear | LASSO | RE-Pairs | pca_64 | 0.356 | 0.693 | 0.567 |
+| Linear | LASSO | RE-Pairs | pca_32 | 0.347 | 0.698 | 0.573 |
+| Linear | LASSO | RE-Pairs | raw_200D | 0.338 | 0.704 | 0.572 |
+| Linear | RIDGE | RE-Pairs | – | 0.315 | 0.715 | 0.591 |
+| MLP | FCNN | RE-Pairs | pca_32 | 0.300 | 0.725 | 0.535 |
+| MLP | FCNN | RE-Pairs | pca_64 | 0.124 | 0.804 | 0.592 |
+| MLP | FCNN | RE-Pairs | raw_200D | 0.118 | 0.804 | 0.605 |
+| SymbolicRegression | PySR | RE-Pairs | – | 0.113 | 0.819 | 0.675 |
 
-### Augmented dataset (60,739 rows: 22,775 RE / 37,964 RE-free)
+### Augmented dataset (60,836 rows: 22,825 RE / 38,011 RE-free)
 
 Symbolic regression is run without embeddings only.
 
 | Model Family       | Model  | Dataset       | Embedding |        R² |      RMSE |       MAE |
 | ------------------ | ------ | ------------- | --------- | --------: | --------: | --------: |
-| LightGBM | LGBM | All-Augm | raw_200D | **0.398** | **0.767** | **0.559** |
-| LightGBM | LGBM | All-Augm | pca_8 | 0.398 | 0.767 | 0.559 |
-| LightGBM | LGBM | All-Augm | pca_16 | 0.398 | 0.767 | 0.559 |
-| LightGBM | LGBM | All-Augm | pca_32 | 0.398 | 0.767 | 0.560 |
-| LightGBM | LGBM | All-Augm | pca_64 | 0.397 | 0.768 | 0.560 |
-| MLP | FCNN | All-Augm | pca_8 | 0.396 | 0.768 | 0.561 |
-| LightGBM | LGBM | All-Augm | – | 0.395 | 0.769 | 0.561 |
-| MLP | FCNN | All-Augm | – | 0.395 | 0.769 | 0.561 |
-| MLP | FCNN | All-Augm | pca_16 | 0.394 | 0.770 | 0.562 |
-| RandomForest | RF | All-Augm | raw_200D | 0.394 | 0.770 | 0.563 |
-| RandomForest | RF | All-Augm | pca_8 | 0.393 | 0.770 | 0.563 |
-| RandomForest | RF | All-Augm | pca_64 | 0.392 | 0.771 | 0.564 |
-| MLP | FCNN | All-Augm | pca_32 | 0.392 | 0.771 | 0.564 |
-| MLP | FCNN | All-Augm | raw_200D | 0.391 | 0.772 | 0.564 |
-| RandomForest | RF | All-Augm | pca_16 | 0.390 | 0.772 | 0.564 |
-| RandomForest | RF | All-Augm | – | 0.388 | 0.773 | 0.566 |
-| RandomForest | RF | All-Augm | pca_32 | 0.388 | 0.774 | 0.566 |
-| Linear | LASSO | All-Augm | pca_32 | 0.388 | 0.774 | 0.568 |
-| Linear | LASSO | All-Augm | pca_64 | 0.387 | 0.774 | 0.568 |
-| Linear | LASSO | All-Augm | raw_200D | 0.387 | 0.774 | 0.568 |
-| Linear | LASSO | All-Augm | pca_16 | 0.387 | 0.774 | 0.568 |
-| MLP | FCNN | All-Augm | pca_64 | 0.387 | 0.774 | 0.567 |
-| Linear | LASSO | All-Augm | pca_8 | 0.386 | 0.775 | 0.569 |
-| Linear | LASSO | All-Augm | – | 0.385 | 0.775 | 0.569 |
-| SymbolicRegression | PySR | All-Augm | – | 0.379 | 0.779 | 0.573 |
-| MLP | FCNN | RE-Free-Augm | – | **0.551** | **0.578** | **0.429** |
-| LightGBM | LGBM | RE-Free-Augm | pca_16 | 0.551 | 0.579 | 0.429 |
-| LightGBM | LGBM | RE-Free-Augm | raw_200D | 0.551 | 0.579 | 0.429 |
-| LightGBM | LGBM | RE-Free-Augm | pca_8 | 0.551 | 0.579 | 0.429 |
-| LightGBM | LGBM | RE-Free-Augm | pca_32 | 0.551 | 0.579 | 0.429 |
-| LightGBM | LGBM | RE-Free-Augm | pca_64 | 0.550 | 0.579 | 0.429 |
-| LightGBM | LGBM | RE-Free-Augm | – | 0.550 | 0.579 | 0.429 |
-| MLP | FCNN | RE-Free-Augm | pca_8 | 0.549 | 0.579 | 0.430 |
-| Linear | RIDGE | RE-Free-Augm | pca_16 | 0.547 | 0.581 | 0.431 |
-| Linear | LASSO | RE-Free-Augm | pca_32 | 0.547 | 0.581 | 0.431 |
-| Linear | LASSO | RE-Free-Augm | raw_200D | 0.547 | 0.581 | 0.431 |
-| MLP | FCNN | RE-Free-Augm | pca_16 | 0.547 | 0.581 | 0.431 |
-| Linear | LASSO | RE-Free-Augm | pca_8 | 0.547 | 0.581 | 0.431 |
-| Linear | LASSO | RE-Free-Augm | pca_64 | 0.547 | 0.581 | 0.431 |
-| Linear | RIDGE | RE-Free-Augm | – | 0.546 | 0.581 | 0.431 |
-| RandomForest | RF | RE-Free-Augm | pca_8 | 0.546 | 0.582 | 0.432 |
-| RandomForest | RF | RE-Free-Augm | pca_16 | 0.545 | 0.582 | 0.432 |
-| SymbolicRegression | PySR | RE-Free-Augm | – | 0.545 | 0.582 | 0.431 |
-| RandomForest | RF | RE-Free-Augm | pca_32 | 0.543 | 0.584 | 0.432 |
-| MLP | FCNN | RE-Free-Augm | pca_32 | 0.543 | 0.584 | 0.434 |
-| MLP | FCNN | RE-Free-Augm | raw_200D | 0.542 | 0.584 | 0.434 |
-| MLP | FCNN | RE-Free-Augm | pca_64 | 0.541 | 0.585 | 0.434 |
-| RandomForest | RF | RE-Free-Augm | pca_64 | 0.539 | 0.586 | 0.434 |
-| RandomForest | RF | RE-Free-Augm | raw_200D | 0.532 | 0.590 | 0.437 |
-| RandomForest | RF | RE-Free-Augm | – | 0.512 | 0.603 | 0.453 |
-| LightGBM | LGBM | RE-Augm | pca_8 | **0.302** | **0.902** | **0.699** |
-| LightGBM | LGBM | RE-Augm | pca_16 | 0.302 | 0.902 | 0.699 |
-| LightGBM | LGBM | RE-Augm | pca_32 | 0.302 | 0.902 | 0.700 |
-| LightGBM | LGBM | RE-Augm | pca_64 | 0.300 | 0.903 | 0.700 |
-| LightGBM | LGBM | RE-Augm | raw_200D | 0.299 | 0.904 | 0.701 |
-| MLP | FCNN | RE-Augm | pca_8 | 0.296 | 0.906 | 0.701 |
-| RandomForest | RF | RE-Augm | pca_32 | 0.296 | 0.906 | 0.702 |
-| RandomForest | RF | RE-Augm | pca_16 | 0.295 | 0.906 | 0.702 |
-| RandomForest | RF | RE-Augm | pca_64 | 0.294 | 0.907 | 0.703 |
-| RandomForest | RF | RE-Augm | raw_200D | 0.294 | 0.907 | 0.703 |
-| RandomForest | RF | RE-Augm | pca_8 | 0.293 | 0.908 | 0.703 |
-| LightGBM | LGBM | RE-Augm | – | 0.292 | 0.908 | 0.708 |
-| MLP | FCNN | RE-Augm | – | 0.292 | 0.909 | 0.708 |
-| MLP | FCNN | RE-Augm | pca_16 | 0.291 | 0.909 | 0.706 |
-| MLP | FCNN | RE-Augm | pca_32 | 0.289 | 0.911 | 0.705 |
-| Linear | LASSO | RE-Augm | pca_64 | 0.284 | 0.914 | 0.713 |
-| Linear | LASSO | RE-Augm | pca_32 | 0.283 | 0.914 | 0.713 |
-| MLP | FCNN | RE-Augm | pca_64 | 0.283 | 0.914 | 0.709 |
-| Linear | RIDGE | RE-Augm | raw_200D | 0.283 | 0.914 | 0.714 |
-| Linear | LASSO | RE-Augm | pca_16 | 0.282 | 0.915 | 0.714 |
-| Linear | LASSO | RE-Augm | pca_8 | 0.281 | 0.915 | 0.715 |
-| Linear | LASSO | RE-Augm | – | 0.280 | 0.916 | 0.717 |
-| MLP | FCNN | RE-Augm | raw_200D | 0.280 | 0.916 | 0.714 |
-| RandomForest | RF | RE-Augm | – | 0.274 | 0.920 | 0.717 |
-| SymbolicRegression | PySR | RE-Augm | – | 0.272 | 0.922 | 0.723 |
+| LightGBM | LGBM | All-Augm | raw_200D | **0.412** | **0.755** | **0.550** |
+| LightGBM | LGBM | All-Augm | pca_16 | 0.412 | 0.755 | 0.551 |
+| LightGBM | LGBM | All-Augm | pca_8 | 0.412 | 0.756 | 0.551 |
+| LightGBM | LGBM | All-Augm | pca_32 | 0.411 | 0.756 | 0.551 |
+| LightGBM | LGBM | All-Augm | pca_64 | 0.411 | 0.756 | 0.551 |
+| MLP | FCNN | All-Augm | pca_8 | 0.410 | 0.756 | 0.552 |
+| MLP | FCNN | All-Augm | pca_16 | 0.410 | 0.757 | 0.553 |
+| LightGBM | LGBM | All-Augm | – | 0.409 | 0.757 | 0.553 |
+| MLP | FCNN | All-Augm | – | 0.407 | 0.758 | 0.554 |
+| MLP | FCNN | All-Augm | pca_32 | 0.406 | 0.759 | 0.556 |
+| MLP | FCNN | All-Augm | raw_200D | 0.403 | 0.761 | 0.558 |
+| RandomForest | RF | All-Augm | – | 0.402 | 0.761 | 0.557 |
+| RandomForest | RF | All-Augm | pca_16 | 0.402 | 0.762 | 0.559 |
+| Linear | LASSO | All-Augm | raw_200D | 0.402 | 0.762 | 0.559 |
+| Linear | LASSO | All-Augm | pca_64 | 0.402 | 0.762 | 0.559 |
+| Linear | RIDGE | All-Augm | pca_32 | 0.401 | 0.762 | 0.559 |
+| MLP | FCNN | All-Augm | pca_64 | 0.401 | 0.762 | 0.557 |
+| RandomForest | RF | All-Augm | pca_32 | 0.401 | 0.762 | 0.559 |
+| Linear | RIDGE | All-Augm | pca_16 | 0.401 | 0.762 | 0.559 |
+| RandomForest | RF | All-Augm | pca_8 | 0.401 | 0.763 | 0.559 |
+| Linear | LASSO | All-Augm | pca_8 | 0.400 | 0.763 | 0.560 |
+| Linear | LASSO | All-Augm | – | 0.399 | 0.763 | 0.560 |
+| RandomForest | RF | All-Augm | pca_64 | 0.399 | 0.764 | 0.557 |
+| RandomForest | RF | All-Augm | raw_200D | 0.393 | 0.768 | 0.560 |
+| SymbolicRegression | PySR | All-Augm | – | 0.389 | 0.770 | 0.562 |
+| MLP | FCNN | RE-Free-Augm | – | **0.544** | **0.581** | **0.430** |
+| LightGBM | LGBM | RE-Free-Augm | raw_200D | 0.544 | 0.581 | 0.430 |
+| LightGBM | LGBM | RE-Free-Augm | pca_8 | 0.544 | 0.581 | 0.431 |
+| LightGBM | LGBM | RE-Free-Augm | pca_16 | 0.544 | 0.581 | 0.430 |
+| LightGBM | LGBM | RE-Free-Augm | pca_32 | 0.544 | 0.582 | 0.431 |
+| LightGBM | LGBM | RE-Free-Augm | pca_64 | 0.543 | 0.582 | 0.430 |
+| LightGBM | LGBM | RE-Free-Augm | – | 0.543 | 0.582 | 0.431 |
+| MLP | FCNN | RE-Free-Augm | pca_8 | 0.541 | 0.583 | 0.432 |
+| Linear | LASSO | RE-Free-Augm | pca_32 | 0.539 | 0.584 | 0.433 |
+| Linear | LASSO | RE-Free-Augm | raw_200D | 0.539 | 0.584 | 0.433 |
+| Linear | LASSO | RE-Free-Augm | pca_64 | 0.539 | 0.584 | 0.433 |
+| RandomForest | RF | RE-Free-Augm | pca_8 | 0.539 | 0.584 | 0.433 |
+| Linear | LASSO | RE-Free-Augm | pca_16 | 0.539 | 0.584 | 0.433 |
+| Linear | LASSO | RE-Free-Augm | pca_8 | 0.539 | 0.584 | 0.433 |
+| Linear | LINEAR | RE-Free-Augm | – | 0.539 | 0.584 | 0.433 |
+| MLP | FCNN | RE-Free-Augm | pca_16 | 0.539 | 0.585 | 0.434 |
+| RandomForest | RF | RE-Free-Augm | pca_64 | 0.538 | 0.585 | 0.435 |
+| RandomForest | RF | RE-Free-Augm | pca_16 | 0.537 | 0.586 | 0.433 |
+| SymbolicRegression | PySR | RE-Free-Augm | – | 0.537 | 0.586 | 0.434 |
+| RandomForest | RF | RE-Free-Augm | pca_32 | 0.535 | 0.587 | 0.434 |
+| MLP | FCNN | RE-Free-Augm | pca_32 | 0.535 | 0.587 | 0.435 |
+| MLP | FCNN | RE-Free-Augm | raw_200D | 0.535 | 0.587 | 0.435 |
+| MLP | FCNN | RE-Free-Augm | pca_64 | 0.534 | 0.588 | 0.435 |
+| RandomForest | RF | RE-Free-Augm | raw_200D | 0.524 | 0.594 | 0.437 |
+| RandomForest | RF | RE-Free-Augm | – | 0.505 | 0.605 | 0.453 |
+| LightGBM | LGBM | RE-Augm | pca_8 | **0.313** | **0.889** | **0.683** |
+| LightGBM | LGBM | RE-Augm | pca_32 | 0.312 | 0.890 | 0.684 |
+| LightGBM | LGBM | RE-Augm | pca_16 | 0.312 | 0.890 | 0.684 |
+| LightGBM | LGBM | RE-Augm | raw_200D | 0.311 | 0.891 | 0.684 |
+| LightGBM | LGBM | RE-Augm | pca_64 | 0.311 | 0.891 | 0.685 |
+| RandomForest | RF | RE-Augm | pca_16 | 0.306 | 0.894 | 0.685 |
+| MLP | FCNN | RE-Augm | pca_8 | 0.306 | 0.894 | 0.686 |
+| RandomForest | RF | RE-Augm | pca_32 | 0.306 | 0.894 | 0.686 |
+| LightGBM | LGBM | RE-Augm | – | 0.305 | 0.895 | 0.691 |
+| RandomForest | RF | RE-Augm | raw_200D | 0.304 | 0.895 | 0.686 |
+| MLP | FCNN | RE-Augm | pca_16 | 0.302 | 0.897 | 0.688 |
+| MLP | FCNN | RE-Augm | – | 0.302 | 0.897 | 0.693 |
+| RandomForest | RF | RE-Augm | pca_8 | 0.299 | 0.899 | 0.690 |
+| RandomForest | RF | RE-Augm | pca_64 | 0.298 | 0.900 | 0.693 |
+| Linear | LASSO | RE-Augm | pca_32 | 0.296 | 0.900 | 0.697 |
+| Linear | RIDGE | RE-Augm | pca_16 | 0.296 | 0.901 | 0.698 |
+| Linear | RIDGE | RE-Augm | pca_8 | 0.295 | 0.901 | 0.698 |
+| MLP | FCNN | RE-Augm | pca_32 | 0.295 | 0.901 | 0.692 |
+| Linear | LASSO | RE-Augm | raw_200D | 0.295 | 0.901 | 0.699 |
+| Linear | LASSO | RE-Augm | pca_64 | 0.295 | 0.901 | 0.699 |
+| Linear | RIDGE | RE-Augm | – | 0.293 | 0.902 | 0.701 |
+| MLP | FCNN | RE-Augm | raw_200D | 0.289 | 0.905 | 0.698 |
+| SymbolicRegression | PySR | RE-Augm | – | 0.288 | 0.906 | 0.698 |
+| RandomForest | RF | RE-Augm | – | 0.288 | 0.906 | 0.698 |
+| MLP | FCNN | RE-Augm | pca_64 | 0.287 | 0.906 | 0.699 |
 
 ### Best model per dataset
 
 | Dataset | Category | Model Family | Model | Embedding | R² | RMSE | MAE |
 | --- | --- | --- | --- | --- | ---: | ---: | ---: |
-| **All-Pairs** | Best with embedding | RandomForest | RF | pca_8 | **0.466** | 0.592 | 0.448 |
-|  | Best without embedding | MLP | FCNN | – | 0.427 | 0.614 | 0.480 |
-|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.153 | 0.747 | 0.571 |
-| **RE-Free-Pairs** | Best with embedding | Linear | RIDGE | pca_16 | **0.344** | 0.601 | 0.467 |
-|  | Best without embedding | Linear | RIDGE | – | 0.305 | 0.619 | 0.479 |
-|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.305 | 0.620 | 0.480 |
-| **RE-Pairs** | Best with embedding | RandomForest | RF | pca_8 | 0.532 | 0.592 | 0.443 |
-|  | Best without embedding | RandomForest | RF | – | **0.533** | 0.594 | 0.445 |
-|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.060 | 0.844 | 0.692 |
-| **All-Augm** | Best with embedding | LightGBM | LGBM | raw_200D | **0.398** | 0.767 | 0.559 |
-|  | Best without embedding | LightGBM | LGBM | – | 0.395 | 0.769 | 0.561 |
-|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.379 | 0.779 | 0.573 |
-| **RE-Free-Augm** | Best with embedding | LightGBM | LGBM | pca_16 | 0.551 | 0.579 | 0.429 |
-|  | Best without embedding | MLP | FCNN | – | **0.551** | 0.578 | 0.429 |
-|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.545 | 0.582 | 0.431 |
-| **RE-Augm** | Best with embedding | LightGBM | LGBM | pca_8 | **0.302** | 0.902 | 0.699 |
-|  | Best without embedding | LightGBM | LGBM | – | 0.292 | 0.908 | 0.708 |
-|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.272 | 0.922 | 0.723 |
+| **All-Pairs** | Best with embedding | RandomForest | RF | pca_8 | **0.441** | 0.596 | 0.456 |
+|  | Best without embedding | LightGBM | LGBM | – | 0.435 | 0.603 | 0.467 |
+|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.166 | 0.736 | 0.570 |
+| **RE-Free-Pairs** | Best with embedding | Linear | LASSO | pca_16 | **0.356** | 0.600 | 0.476 |
+|  | Best without embedding | Linear | LINEAR | – | 0.318 | 0.618 | 0.478 |
+|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.318 | 0.618 | 0.478 |
+| **RE-Pairs** | Best with embedding | RandomForest | RF | pca_8 | **0.559** | 0.573 | 0.435 |
+|  | Best without embedding | RandomForest | RF | – | 0.549 | 0.582 | 0.434 |
+|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.113 | 0.819 | 0.675 |
+| **All-Augm** | Best with embedding | LightGBM | LGBM | raw_200D | **0.412** | 0.755 | 0.550 |
+|  | Best without embedding | LightGBM | LGBM | – | 0.409 | 0.757 | 0.553 |
+|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.389 | 0.770 | 0.562 |
+| **RE-Free-Augm** | Best with embedding | LightGBM | LGBM | raw_200D | 0.544 | 0.581 | 0.430 |
+|  | Best without embedding | MLP | FCNN | – | **0.544** | 0.581 | 0.430 |
+|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.537 | 0.586 | 0.434 |
+| **RE-Augm** | Best with embedding | LightGBM | LGBM | pca_8 | **0.313** | 0.889 | 0.683 |
+|  | Best without embedding | LightGBM | LGBM | – | 0.305 | 0.895 | 0.691 |
+|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.288 | 0.906 | 0.698 |
