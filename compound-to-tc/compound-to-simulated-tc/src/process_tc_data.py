@@ -173,7 +173,7 @@ def main() -> None:
     parser.add_argument("--keep-validation", action="store_true",
                         help="do NOT remove the validation compounds from the training data")
     parser.add_argument("--out-dir", default=OUT_DIR, help=f"output directory (default {OUT_DIR})")
-    args = parser.parse_args()
+    args = parser.parse_args(args=[])
     out_dir = args.out_dir
 
     pool, files = load_curated_simulated()
