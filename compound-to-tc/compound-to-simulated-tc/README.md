@@ -378,9 +378,7 @@ Metrics are on held-out 20 % test splits, reported as the **ensemble mean ± std
 the N members (default N = 10) — not the single luckiest split. R² higher is better;
 MAE and RMSE in Kelvin lower is better.
 
-> **Current run:** all three datasets are from the latest run (SLURM jobs 33207459 RE,
-> 33207099 RE-Free, 33207461 All; 2026-12-01, validation compounds held out of the training
-> data, step 1.6) with the two families enabled in the shipped
+> **Current run:** all three datasets are from the latest run, validation compounds held out of the training data, step 1.6) with the two families enabled in the shipped
 > `training_config.yaml` — **Random Forest** and **LightGBM** — × 5 embeddings,
 > `re_features: true` (rare-earth physics features on), N = 10 members each.
 > The numbers below are taken from `results/<Dataset>_sim_results_agg.csv` and
