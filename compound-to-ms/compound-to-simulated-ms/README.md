@@ -145,11 +145,7 @@ entries are listed, also those at a higher formation energy. The loader keeps al
 the per-composition median pooling then takes the median over them.
 
 > **Changed 2026-11-10.** Until then the loader kept only the row(s) at the minimum formation
-> energy. All results in this README come from the run with the new rule
-> (2026-11-30, SLURM jobs 33149057 / 33149095 / 33149096). Compared with the earlier rule the
-> dataset grows from 56,628 to 56,748 compositions, 4,964 compositions get a different Ms
-> (1,069 by more than 10 %), and the test R² of the Random Forest and LightGBM models changes by
-> less than 0.01. The earlier results are kept in `results-before-allFM/`.
+> energy. All results in this README come from the run with the new rule. Compared with the earlier rule the dataset grows from 56,628 to 56,748 compositions, 4,964 compositions get a different Ms (1,069 by more than 10 %), and the test R² of the Random Forest and LightGBM models changes by less than 0.01. The earlier results are kept in `results-before-allFM/`.
 
 Outputs (`preprocessed_data/`): `Simulated_Ms.csv` (composition, Ms, contains_re),
 `Simulated_Ms_all.csv`, `Simulated_Ms_RE.csv`, `Simulated_Ms_RE-Free.csv`.
@@ -235,10 +231,7 @@ known ferrimagnets) and the hold-out of the 13 validation / new-material compoun
 compositions (before the hold-out: 56,748 / 19,974 / 36,774); Ms range
 5.0×10⁴ – 2.1×10⁶ A/m (median 2.5×10⁵). All three datasets (RE, RE-Free, All) were (re)trained
 together on this data with the current config **{Linear, RF, LightGBM}**, 10-member ensembles,
-`re_features: true` (SLURM jobs 33208951 RE incl. preprocessing, 33210528 RE-Free, 33210531 All;
-predict/validation 33217057; 2026-12-02). Compared with the previous run (2026-11-30, jobs
-33149057/33149095/33149096, validation compounds still in the data) the scores change by at most
-one standard deviation (RE 0.758→0.761, RE-Free 0.758→0.754, All 0.748→0.745).
+`re_features: true`. Compared with the previous run (validation compounds still in the data) the scores change by at most one standard deviation (RE 0.758→0.761, RE-Free 0.758→0.754, All 0.748→0.745).
 
 ### Best model per dataset
 
