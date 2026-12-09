@@ -86,7 +86,7 @@ Python ≥ 3.12. Create a venv and install `requirements.txt`:
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
-(The SLURM scripts `source .venv/bin/activate`; adjust if your environment differs.)
+(Activate with `source .venv/bin/activate`; adjust if your environment differs.)
 
 ## 1. Pre-process the raw data
 
