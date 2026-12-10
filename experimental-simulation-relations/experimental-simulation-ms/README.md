@@ -65,22 +65,7 @@ subgraph cluster_build["0. Build merged dataset"]
 end
 
 %% =========================
-%% 1. Data Augmentation
-%% =========================
-subgraph cluster_0["1. Data Augmentation (Bootstrap Sampling)"]
-    direction TB
-    A0["data/merged_df_python.csv"]
-    B0["python3 -m src.augment_data\n[--ms-threshold VALUE]"]
-    A0 --> B0
-    B0 --> O1["outputs/Pairs_*.csv"]
-    B0 --> O2["outputs/Augm_sim_*.csv"]
-    B0 --> O3["outputs/Augm_exp_*.csv"]
-    B0 --> O4["outputs/Augm_combined_*.csv"]
-    B0 --> O5["outputs/distributions_plots/*.png"]
-end
-
-%% =========================
-%% 2. Create Embeddings
+%% 1. Create Embeddings
 %% =========================
 subgraph cluster_1["2. Create Embeddings"]
     direction TB
@@ -94,7 +79,7 @@ subgraph cluster_1["2. Create Embeddings"]
 end
 
 %% =========================
-%% 3. PCA Compression
+%% 2. PCA Compression
 %% =========================
 subgraph cluster_2["3. PCA Compression of Embeddings"]
     direction TB
@@ -104,22 +89,18 @@ subgraph cluster_2["3. PCA Compression of Embeddings"]
 end
 
 %% =========================
-%% 4. Training
+%% 3. Training
 %% =========================
 subgraph cluster_3["4. Training"]
     direction TB
     B3["python3 -m src.training_pairs\n[--ms-threshold VALUE]"]
-    B4["python3 -m src.training_augmented\n[--ms-threshold VALUE]"]
     B5["python3 -m src.training_pairs_emb\n[--ms-threshold VALUE]"]
-    B6["python3 -m src.training_augmented_emb\n[--ms-threshold VALUE]"]
     O1  --> B3
     O4  --> B4
     O10 --> B5
     O10 --> B6
     B3  --> O11["results/pairs_*/"]
-    B4  --> O12["results/augmented_*/"]
     B5  --> O13["results/pairs_emb_*/"]
-    B6  --> O14["results/augmented_emb_*/"]
 end
 
 %% =========================
@@ -138,13 +119,10 @@ style cluster_3 fill:#F4F6F7,stroke:#5D6D7E,stroke-width:2px
 | Stage | Script | Description |
 |---|---|---|
 | 0 | `src/build_merged_dataset.py` | Build `data/merged_df_python.csv` from `preprocessed_data/` (reduced-formula median join; **run first if it does not exist**) |
-| 1 | `src/augment_data.py` | Bootstrap augmentation to generate mock Ms_exp / Ms_sim for unpaired rows |
-| 2 | `src/create_embeddings.py` | Create 200-D Matscholar compound embeddings |
-| 3 | `src/compress_embedding_PCA.py` | Compress embeddings to 8/16/32/64 PCA components |
-| 4a | `src/training_pairs.py` | Train on real pairs only, no embeddings |
-| 4b | `src/training_augmented.py` | Train on augmented data, no embeddings |
-| 4c | `src/training_pairs_emb.py` | Train on real pairs with compound embeddings |
-| 4d | `src/training_augmented_emb.py` | Train on augmented data with compound embeddings |
+| 1 | `src/create_embeddings.py` | Create 200-D Matscholar compound embeddings |
+| 2 | `src/compress_embedding_PCA.py` | Compress embeddings to 8/16/32/64 PCA components |
+| 3a | `src/training_pairs.py` | Train on real pairs only, no embeddings |
+| 3b | `src/training_pairs_emb.py` | Train on real pairs with compound embeddings |
 
 Models trained: Symbolic Regression (PySR), Linear (LASSO / Ridge / OLS), Random Forest, LightGBM, FCNN/MLP.
 
@@ -152,13 +130,7 @@ Datasets: All pairs (483), RE-only (rare-earth compounds, 209), RE-free (not con
 
 All models operate in log1p-space, and R²/RMSE/MAE are reported in `log1p(Ms_exp)` space.
 
-## 1. Data Augmentation
-
-Run:
-
-```
-src/augment_data.py
-```
+## 0. Build merged dataset
 
 The pipeline reads a single merged table:
 
@@ -188,53 +160,25 @@ both values (the pairs), 56,265 are simulation-only and 4,088 experiment-only. T
 provenance files are kept in `data/raw/` but are not read by the pipeline. The step
 only needs to be re-run when `preprocessed_data/` changes.
 
-### Statistical checks (written to `logs/augment_data.txt`)
-
-**RE vs RE-free.** A two-sample KS test on the log-space deltas
-`log1p(Ms_exp) − log1p(Ms_sim)` of the 483 pairs gives D = 0.189, p = 3.6·10⁻⁴
-(RE: mean −0.05, std 1.01, n = 209; RE-free: mean −0.31, std 0.66, n = 274). The two
-groups have different error distributions, which justifies separate models.
-
-**Augmentation validation.** The augmented delta distribution is compared with the
-original pairs by a subsampled KS test (median p over subsamples of the original size,
-which avoids the sample-size artefact of a plain KS test) and the Wasserstein distance:
-
-| Phase | Split | n orig | n augm | KS D | subsample p (median) | Wasserstein (normalised) |
-|---|---|---:|---:|---:|---:|---:|
-| 1 (sim-only → mock exp) | All | 483 | 56,748 | 0.0033 | 0.849 | 0.0041 (0.0049) |
-| | RE | 209 | 19,974 | 0.0038 | 0.935 | 0.0074 (0.0074) |
-| | RE-free | 274 | 36,774 | 0.0034 | 0.918 | 0.0033 (0.0049) |
-| 3 (combined) | All | 483 | 60,836 | 0.0030 | 0.926 | 0.0035 (0.0041) |
-| | RE | 209 | 22,825 | 0.0052 | 0.882 | 0.0083 (0.0083) |
-| | RE-free | 274 | 38,011 | 0.0031 | 0.918 | 0.0027 (0.0040) |
-
-H0 (same distribution) is not rejected for any split. Note what this does and does not
-show: the bootstrap reproduces the *marginal* delta distribution of the pairs. It does
-not show that the composition → delta relationship is preserved — mock values are drawn
-independently of composition.
-
-## 2. & 3. Embedding Creation and Compression
+## 1. & 2. Embedding Creation and Compression
 
 ```bash
 python3 -m src.create_embeddings
 python3 -m src.compress_embedding_PCA
 ```
 
-## 4a-d Model Training
+## 3a-b Model Training
 
 ```bash
 python3 -m src.training_pairs
 python3 -m src.training_pairs_emb
-python3 -m src.training_augmented
-python3 -m src.training_augmented_emb
 ```
 
 ## Options
 
 ### `--ms-threshold VALUE`
 
-Accepted by: `augment_data`, `training_pairs`, `training_augmented`,
-`training_pairs_emb`, `training_augmented_emb`.
+Accepted by: `training_pairs`, `training_pairs_emb`.
 
 Drops all rows where `Ms_sim` or `Ms_exp` is at or below `VALUE` (A/m) **before**
 any log-space transformation or model training. This removes the low-Ms poor-DFT
@@ -260,14 +204,12 @@ python3 -m src.training_pairs --ms-threshold 0
 ```
 
 The threshold is applied consistently across:
-- `DataLoader.load_pairs_data()` and `load_augmented_data()` in `base_trainer.py`
-- Pairs, sim-only, and exp-only rows in `augment_data.py`
+- `DataLoader.load_pairs_data()` in `base_trainer.py`
 - PKL-loaded DataFrames in the embedding training scripts
 
 ### `--delta-learning`
 
-Accepted by: `training_pairs`, `training_augmented`, `training_pairs_emb`,
-`training_augmented_emb`. It is an on/off flag (no value).
+Accepted by: `training_pairs`, `training_pairs_emb`. It is an on/off flag (no value).
 
 When set, models train on the **correction** to the simulation rather than the
 experimental value directly:
@@ -309,8 +251,7 @@ silently skipped.
 
 ### `--re-features`
 
-Accepted by: `training_pairs`, `training_augmented`, `training_pairs_emb`,
-`training_augmented_emb`. On/off flag (no value).
+Accepted by: `training_pairs`, `training_pairs_emb`. On/off flag (no value).
 
 Appends rare-earth 4f **physics features** to `X`, computed per composition from a
 RE³⁺ Hund's-rules lookup table (`src/re_features.py`) and aggregated over the formula.
@@ -363,8 +304,7 @@ separate flag is needed.
 
 ### `--cv N`
 
-Accepted by: `training_pairs`, `training_augmented`, `training_pairs_emb`,
-`training_augmented_emb`. `N` = number of folds (≥ 2); `0`/absent = single 80/20 split.
+Accepted by: `training_pairs`, `training_pairs_emb`. `N` = number of folds (≥ 2); `0`/absent = single 80/20 split.
 
 Reports **N-fold cross-validated metrics (mean ± std)** as the headline numbers
 instead of a single split. Strongly recommended for the small, noisy **RE** split,
@@ -392,8 +332,7 @@ The SLURM scripts expose a `CV` variable (`run_1node-RE-delta.sh` sets `--cv 5`)
 
 ### `--scaler {standard,none}`
 
-Accepted by: `training_pairs`, `training_augmented`, `training_pairs_emb`,
-`training_augmented_emb`. Default: `standard`.
+Accepted by: `training_pairs`, `training_pairs_emb`. Default: `standard`.
 
 Controls feature scaling for the scale-sensitive model families:
 
@@ -423,9 +362,6 @@ The SLURM script exposes a `SCALER` variable (`run_1node-RE-delta.sh` sets
 | Path | Contents |
 |---|---|
 | `outputs/Pairs_*.csv` | Original paired rows (per dataset split) |
-| `outputs/Augm_sim_*.csv` | Phase 1 augmented (sim-only → mock exp) |
-| `outputs/Augm_exp_*.csv` | Phase 2 augmented (exp-only → mock sim) |
-| `outputs/Augm_combined_*.csv` | Phase 3 combined augmented dataset |
 | `outputs/*.pkl` | DataFrames with compound embeddings |
 | `results/` | Model comparison CSVs and prediction plots |
 | `logs/` | Per-stage stdout logs |
@@ -439,7 +375,6 @@ SLURM output files; `-n` lists what would be removed, `-y` skips the confirmatio
 ```
 src/
 ├── build_merged_dataset.py    Stage 0: build data/merged_df_python.csv from raw sources
-├── augment_data.py            Bootstrap augmentation
 ├── create_embeddings.py       Matscholar200 compound embeddings
 ├── compress_embedding_PCA.py  PCA compression of embeddings
 ├── composition_data.py        Composition parsing utilities
@@ -447,9 +382,7 @@ src/
 ├── residual_diagnostic.py     Residual diagnostic for the RE correction
 ├── log_to_file.py             Stdout-to-file logging decorator
 ├── training_pairs.py          Entry point: pairs, no embeddings
-├── training_augmented.py      Entry point: augmented, no embeddings
 ├── training_pairs_emb.py      Entry point: pairs + embeddings
-├── training_augmented_emb.py  Entry point: augmented + embeddings
 └── training/
     ├── base_trainer.py        DataLoader, ModelEvaluator, split_data
     ├── fcnn_mlp.py            FCNN/MLP trainer
@@ -469,11 +402,11 @@ fold standard deviations are in `results/*_comparison/`.
 
 ### Summary
 
-| Split | Pairs, no embedding | Pairs + embedding | Augmented, no embedding | Augmented + embedding |
-|---|---|---|---|---|
-| All | 0.435 (LGBM) | **0.441** (RF, pca_8) | 0.409 (LGBM) | 0.412 (LGBM, raw_200D) |
-| RE | 0.549 (RF) | **0.559** (RF, pca_8) | 0.305 (LGBM) | 0.313 (LGBM, pca_8) |
-| RE-free | 0.318 (OLS) | **0.356** (LASSO, pca_16) | 0.544 (MLP) | 0.544 (LGBM, raw_200D) |
+| Split   | Pairs, no embedding | Pairs + embedding         |
+| ------- | ------------------- | ------------------------- |
+| All     | 0.435 (LGBM)        | **0.441** (RF, pca_8)     |
+| RE      | 0.549 (RF)          | **0.559** (RF, pca_8)     |
+| RE-free | 0.318 (OLS)         | **0.356** (LASSO, pca_16) |
 
 - **The correction is much harder than the previous numbers suggested.** With genuine
   measured data the best pairs models explain about half of the variance for RE
@@ -500,27 +433,6 @@ fold standard deviations are in `results/*_comparison/`.
   with the 32-/64-/200-D embeddings, where standardisation inflates low-variance
   embedding components to unit variance. The best model per split is unchanged
   (RE-free Ridge pca_16: 0.355 → 0.347).
-- **Pairs and augmented R² are not directly comparable.** Augmented models are
-  cross-validated on the augmented set, where about 99 % of the targets are bootstrap
-  mock values drawn independently of composition. On that set all model families
-  converge to nearly the same R² (e.g. RE-free 0.51–0.54, RE 0.29–0.31).
-- **Augmentation does not help on measured data.** In a leakage-free evaluation
-  (`python3 deliverable_ms_analysis.py leakfree`: folds over the real pairs only, mock
-  rows regenerated per fold from the training pairs, scored on held-out real pairs,
-  no embedding) adding the augmented rows lowers R² on every split:
-
-  | Split | Model | Pairs only | + augmentation |
-  |---|---|---:|---:|
-  | RE | RandomForest | 0.55 | −0.20 |
-  | RE | LightGBM | 0.44 | −0.17 |
-  | RE-free | OLS | 0.32 | 0.21 |
-  | RE-free | LightGBM | 0.28 | 0.20 |
-  | All | LightGBM | 0.44 | −0.05 |
-
-  The mock corrections are independent of the compound: the Spearman correlation
-  between the correction and `log1p(Ms_sim)` is −0.48 (RE) / −0.34 (RE-free) in the real
-  pairs but only −0.09 / −0.02 in the augmented sets. The pairs models are the ones
-  to use.
 
 `deliverable_ms_analysis.py` also provides `stats` (distribution statistics) and
 `parity` (out-of-fold parity figures of the best pairs models, written to `figures/`:
@@ -607,88 +519,6 @@ RE RandomForest pca_8, RE-free LASSO pca_16 — run with pandas ≥ 3 since the 
 | MLP | FCNN | RE-Pairs | raw_200D | 0.118 | 0.804 | 0.605 |
 | SymbolicRegression | PySR | RE-Pairs | – | 0.113 | 0.819 | 0.675 |
 
-### Augmented dataset (60,836 rows: 22,825 RE / 38,011 RE-free)
-
-Symbolic regression is run without embeddings only.
-
-| Model Family       | Model  | Dataset       | Embedding |        R² |      RMSE |       MAE |
-| ------------------ | ------ | ------------- | --------- | --------: | --------: | --------: |
-| LightGBM | LGBM | All-Augm | raw_200D | **0.412** | **0.755** | **0.550** |
-| LightGBM | LGBM | All-Augm | pca_16 | 0.412 | 0.755 | 0.551 |
-| LightGBM | LGBM | All-Augm | pca_8 | 0.412 | 0.756 | 0.551 |
-| LightGBM | LGBM | All-Augm | pca_32 | 0.411 | 0.756 | 0.551 |
-| LightGBM | LGBM | All-Augm | pca_64 | 0.411 | 0.756 | 0.551 |
-| MLP | FCNN | All-Augm | pca_8 | 0.410 | 0.756 | 0.552 |
-| MLP | FCNN | All-Augm | pca_16 | 0.410 | 0.757 | 0.553 |
-| LightGBM | LGBM | All-Augm | – | 0.409 | 0.757 | 0.553 |
-| MLP | FCNN | All-Augm | – | 0.407 | 0.758 | 0.554 |
-| MLP | FCNN | All-Augm | pca_32 | 0.406 | 0.759 | 0.556 |
-| MLP | FCNN | All-Augm | raw_200D | 0.403 | 0.761 | 0.558 |
-| RandomForest | RF | All-Augm | – | 0.402 | 0.761 | 0.557 |
-| RandomForest | RF | All-Augm | pca_16 | 0.402 | 0.762 | 0.559 |
-| Linear | LASSO | All-Augm | raw_200D | 0.402 | 0.762 | 0.559 |
-| Linear | LASSO | All-Augm | pca_64 | 0.402 | 0.762 | 0.559 |
-| Linear | RIDGE | All-Augm | pca_32 | 0.401 | 0.762 | 0.559 |
-| MLP | FCNN | All-Augm | pca_64 | 0.401 | 0.762 | 0.557 |
-| RandomForest | RF | All-Augm | pca_32 | 0.401 | 0.762 | 0.559 |
-| Linear | RIDGE | All-Augm | pca_16 | 0.401 | 0.762 | 0.559 |
-| RandomForest | RF | All-Augm | pca_8 | 0.401 | 0.763 | 0.559 |
-| Linear | LASSO | All-Augm | pca_8 | 0.400 | 0.763 | 0.560 |
-| Linear | LASSO | All-Augm | – | 0.399 | 0.763 | 0.560 |
-| RandomForest | RF | All-Augm | pca_64 | 0.399 | 0.764 | 0.557 |
-| RandomForest | RF | All-Augm | raw_200D | 0.393 | 0.768 | 0.560 |
-| SymbolicRegression | PySR | All-Augm | – | 0.389 | 0.770 | 0.562 |
-| MLP | FCNN | RE-Free-Augm | – | **0.544** | **0.581** | **0.430** |
-| LightGBM | LGBM | RE-Free-Augm | raw_200D | 0.544 | 0.581 | 0.430 |
-| LightGBM | LGBM | RE-Free-Augm | pca_8 | 0.544 | 0.581 | 0.431 |
-| LightGBM | LGBM | RE-Free-Augm | pca_16 | 0.544 | 0.581 | 0.430 |
-| LightGBM | LGBM | RE-Free-Augm | pca_32 | 0.544 | 0.582 | 0.431 |
-| LightGBM | LGBM | RE-Free-Augm | pca_64 | 0.543 | 0.582 | 0.430 |
-| LightGBM | LGBM | RE-Free-Augm | – | 0.543 | 0.582 | 0.431 |
-| MLP | FCNN | RE-Free-Augm | pca_8 | 0.541 | 0.583 | 0.432 |
-| Linear | LASSO | RE-Free-Augm | pca_32 | 0.539 | 0.584 | 0.433 |
-| Linear | LASSO | RE-Free-Augm | raw_200D | 0.539 | 0.584 | 0.433 |
-| Linear | LASSO | RE-Free-Augm | pca_64 | 0.539 | 0.584 | 0.433 |
-| RandomForest | RF | RE-Free-Augm | pca_8 | 0.539 | 0.584 | 0.433 |
-| Linear | LASSO | RE-Free-Augm | pca_16 | 0.539 | 0.584 | 0.433 |
-| Linear | LASSO | RE-Free-Augm | pca_8 | 0.539 | 0.584 | 0.433 |
-| Linear | LINEAR | RE-Free-Augm | – | 0.539 | 0.584 | 0.433 |
-| MLP | FCNN | RE-Free-Augm | pca_16 | 0.539 | 0.585 | 0.434 |
-| RandomForest | RF | RE-Free-Augm | pca_64 | 0.538 | 0.585 | 0.435 |
-| RandomForest | RF | RE-Free-Augm | pca_16 | 0.537 | 0.586 | 0.433 |
-| SymbolicRegression | PySR | RE-Free-Augm | – | 0.537 | 0.586 | 0.434 |
-| RandomForest | RF | RE-Free-Augm | pca_32 | 0.535 | 0.587 | 0.434 |
-| MLP | FCNN | RE-Free-Augm | pca_32 | 0.535 | 0.587 | 0.435 |
-| MLP | FCNN | RE-Free-Augm | raw_200D | 0.535 | 0.587 | 0.435 |
-| MLP | FCNN | RE-Free-Augm | pca_64 | 0.534 | 0.588 | 0.435 |
-| RandomForest | RF | RE-Free-Augm | raw_200D | 0.524 | 0.594 | 0.437 |
-| RandomForest | RF | RE-Free-Augm | – | 0.505 | 0.605 | 0.453 |
-| LightGBM | LGBM | RE-Augm | pca_8 | **0.313** | **0.889** | **0.683** |
-| LightGBM | LGBM | RE-Augm | pca_32 | 0.312 | 0.890 | 0.684 |
-| LightGBM | LGBM | RE-Augm | pca_16 | 0.312 | 0.890 | 0.684 |
-| LightGBM | LGBM | RE-Augm | raw_200D | 0.311 | 0.891 | 0.684 |
-| LightGBM | LGBM | RE-Augm | pca_64 | 0.311 | 0.891 | 0.685 |
-| RandomForest | RF | RE-Augm | pca_16 | 0.306 | 0.894 | 0.685 |
-| MLP | FCNN | RE-Augm | pca_8 | 0.306 | 0.894 | 0.686 |
-| RandomForest | RF | RE-Augm | pca_32 | 0.306 | 0.894 | 0.686 |
-| LightGBM | LGBM | RE-Augm | – | 0.305 | 0.895 | 0.691 |
-| RandomForest | RF | RE-Augm | raw_200D | 0.304 | 0.895 | 0.686 |
-| MLP | FCNN | RE-Augm | pca_16 | 0.302 | 0.897 | 0.688 |
-| MLP | FCNN | RE-Augm | – | 0.302 | 0.897 | 0.693 |
-| RandomForest | RF | RE-Augm | pca_8 | 0.299 | 0.899 | 0.690 |
-| RandomForest | RF | RE-Augm | pca_64 | 0.298 | 0.900 | 0.693 |
-| Linear | LASSO | RE-Augm | pca_32 | 0.296 | 0.900 | 0.697 |
-| Linear | RIDGE | RE-Augm | pca_16 | 0.296 | 0.901 | 0.698 |
-| Linear | RIDGE | RE-Augm | pca_8 | 0.295 | 0.901 | 0.698 |
-| MLP | FCNN | RE-Augm | pca_32 | 0.295 | 0.901 | 0.692 |
-| Linear | LASSO | RE-Augm | raw_200D | 0.295 | 0.901 | 0.699 |
-| Linear | LASSO | RE-Augm | pca_64 | 0.295 | 0.901 | 0.699 |
-| Linear | RIDGE | RE-Augm | – | 0.293 | 0.902 | 0.701 |
-| MLP | FCNN | RE-Augm | raw_200D | 0.289 | 0.905 | 0.698 |
-| SymbolicRegression | PySR | RE-Augm | – | 0.288 | 0.906 | 0.698 |
-| RandomForest | RF | RE-Augm | – | 0.288 | 0.906 | 0.698 |
-| MLP | FCNN | RE-Augm | pca_64 | 0.287 | 0.906 | 0.699 |
-
 ### Best model per dataset
 
 | Dataset | Category | Model Family | Model | Embedding | R² | RMSE | MAE |
@@ -702,12 +532,3 @@ Symbolic regression is run without embeddings only.
 | **RE-Pairs** | Best with embedding | RandomForest | RF | pca_8 | **0.559** | 0.573 | 0.435 |
 |  | Best without embedding | RandomForest | RF | – | 0.549 | 0.582 | 0.434 |
 |  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.113 | 0.819 | 0.675 |
-| **All-Augm** | Best with embedding | LightGBM | LGBM | raw_200D | **0.412** | 0.755 | 0.550 |
-|  | Best without embedding | LightGBM | LGBM | – | 0.409 | 0.757 | 0.553 |
-|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.389 | 0.770 | 0.562 |
-| **RE-Free-Augm** | Best with embedding | LightGBM | LGBM | raw_200D | 0.544 | 0.581 | 0.430 |
-|  | Best without embedding | MLP | FCNN | – | **0.544** | 0.581 | 0.430 |
-|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.537 | 0.586 | 0.434 |
-| **RE-Augm** | Best with embedding | LightGBM | LGBM | pca_8 | **0.313** | 0.889 | 0.683 |
-|  | Best without embedding | LightGBM | LGBM | – | 0.305 | 0.895 | 0.691 |
-|  | Symbolic Regression baseline | SymbolicRegression | PySR | – | 0.288 | 0.906 | 0.698 |
