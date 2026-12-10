@@ -28,6 +28,13 @@ Output:
 Usage:
     python src/validate_reference_data.py
     python src/validate_reference_data.py --ref data/validation_reference.csv --out table.csv
+
+Out-of-sample check (added 2026-12-02): every reference compound is compared, as a
+reduced formula, with the training data in ``preprocessed_data/Experimental_Ms_all.csv``; the
+result is the ``in_training`` column of the output table, and the summary reports the
+errors separately for the compounds that are NOT in the training data. Since
+``src/preprocess_ms_data.py`` removes the ferro-/ferrimagnetic reference compounds from the
+training data, all of them should be ``no``.
 """
 
 import argparse
@@ -57,6 +64,24 @@ from src.predict_ms import (
 
 REF_CSV = PROJECT_ROOT / "data" / "validation_reference.csv"
 OUT_CSV = PROJECT_ROOT / "results" / "validation_reference_predictions.csv"
+TRAIN_CSV = PROJECT_ROOT / "preprocessed_data" / "Experimental_Ms_all.csv"
+
+
+def _training_compositions():
+    """Reduced formulas of the training data (empty set if the file is missing)."""
+    if not TRAIN_CSV.exists():
+        print(f"WARNING: {TRAIN_CSV} not found -- in_training cannot be checked", file=sys.stderr)
+        return set()
+    with open(TRAIN_CSV, newline="") as f:
+        return {row["composition"] for row in csv.DictReader(f)}
+
+
+def _reduced(formula):
+    from pymatgen.core import Composition
+    try:
+        return Composition(formula).reduced_formula
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _ensemble_predict(members, emb, re_feats):
@@ -117,9 +142,11 @@ def main() -> None:
 
     elem_features = _load_elem_features(EMB_FILE)
 
+    training = _training_compositions()
     results = []
     for entry in _read_reference(ref_path):
         formula = entry["formula"]
+        entry["in_training"] = (_reduced(formula) in training) if training else None
         try:
             is_re = contains_re(formula)
             emb = compound_embedding(formula, elem_features)
@@ -178,7 +205,7 @@ def _write_csv(out_path: Path, results) -> None:
         w = csv.writer(f)
         w.writerow(["compound", "dataset", "best_model", "n_ensemble", "magnetic_type",
                     "is_ferro_or_ferri", "reference_A_per_m", "prediction_A_per_m",
-                    "std_A_per_m", "rel_error"])
+                    "std_A_per_m", "rel_error", "in_training"])
         for r in results:
             rel = _relerr(r["pred"], r["ref"])
             w.writerow([
@@ -188,6 +215,7 @@ def _write_csv(out_path: Path, results) -> None:
                 "" if r["pred"] is None else round(r["pred"], 1),
                 "" if (r["std"] is None or r["std"] != r["std"]) else round(r["std"], 1),
                 "" if rel is None else round(rel, 4),
+                "" if r.get("in_training") is None else ("yes" if r["in_training"] else "no"),
             ])
     print(f"\nWrote {out_path}")
 
@@ -207,6 +235,14 @@ def _print_summary(results) -> None:
     print(f"\nOver {len(fair)} ferro/ferrimagnetic reference compounds:")
     print(f"  mean |err|        = {np.mean(abs_err):.3g} A/m")
     print(f"  median |rel.err|  = {100*np.median(rel_err):.1f} %   (more meaningful; Ms spans decades)")
+    for label, sel in (("NOT in the training data (out-of-sample)", False),
+                       ("IN the training data", True)):
+        sub = [r for r in fair if r.get("in_training") is sel]
+        if sub:
+            rel = [abs((r["pred"] - r["ref"]) / r["ref"]) for r in sub]
+            print(f"  {label}: {len(sub)} compounds, median |rel.err| {100*np.median(rel):.1f} %")
+        elif sel:
+            print(f"  {label}: none")
     print("(Non-magnetic entries excluded — models are trained on Ms > threshold, no zero regime.)")
 
 

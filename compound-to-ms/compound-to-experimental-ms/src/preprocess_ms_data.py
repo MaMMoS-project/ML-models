@@ -38,6 +38,16 @@ EXCLUDED (Materials Project — treated as SIMULATED, not considered here):
 Usage:
     python -m src.preprocess_ms_data
     python src/preprocess_ms_data.py --data-dir data/raw --out-dir preprocessed_data
+
+Held-out validation compounds (added 2026-12-02):
+    Every ferro-/ferrimagnetic compound (``is_ferro_or_ferri == yes``) of
+    ``data/validation_reference.csv`` and ``data/validation_ferrimagnetic_compounds_reference.csv``
+    is REMOVED from the training data (reduced-formula match), so that the external
+    validation in ``src/validate_reference_data.py`` is genuinely out-of-sample. The removed
+    rows are written to ``<out-dir>/excluded_validation_compounds.csv``. The non-magnetic
+    controls are left untouched. ``--keep-validation`` restores the previous behaviour; it is
+    used to build the copies of the preprocessed tables for experimental-simulation-ms, whose
+    pair data must NOT lose these compounds.
 """
 
 from __future__ import annotations
@@ -217,6 +227,45 @@ def process(data_dir: Path, ms_threshold: float = 50_000.0,
     return df
 
 
+# ---------------------------------------------------------------------------
+# Hold out the external validation compounds
+# ---------------------------------------------------------------------------
+VALIDATION_REFS = ("validation_reference.csv", "validation_ferrimagnetic_compounds_reference.csv")
+HOLDOUT_NEW_MATERIALS = False   # also hold out new_materials.txt
+
+
+def holdout_compounds(root: Path) -> pd.DataFrame:
+    """Reduced formulas of the compounds that must not be in the training data."""
+    rows = []
+    for name in VALIDATION_REFS:
+        ref = pd.read_csv(root / "data" / name)
+        ref = ref[ref["is_ferro_or_ferri"].astype(str).str.strip().str.lower() == "yes"]
+        rows += [(f, name) for f in ref["formula"].astype(str).str.strip()]
+    if HOLDOUT_NEW_MATERIALS:
+        for line in open(root / "new_materials.txt"):
+            f = line.split("#")[0].strip()
+            if f:
+                rows.append((f, "new_materials.txt"))
+    held = pd.DataFrame(rows, columns=["formula", "source"])
+    held[KEY] = held["formula"].map(reduced_formula)
+    bad = held[held[KEY].isna()]
+    if len(bad):
+        raise SystemExit(f"Unparseable hold-out formulas: {list(bad['formula'])}")
+    return held.drop_duplicates(subset=[KEY, "source"])
+
+
+def exclude_validation(df: pd.DataFrame, root: Path):
+    """Remove the hold-out compounds from df; return (kept, removed)."""
+    held = holdout_compounds(root)
+    mask = df[KEY].isin(set(held[KEY]))
+    src = held.groupby(KEY)["source"].apply(lambda s: "; ".join(sorted(set(s))))
+    names = held.drop_duplicates(KEY).set_index(KEY)["formula"]
+    removed = df[mask].copy()
+    removed.insert(0, "formula", removed[KEY].map(names))
+    removed["source"] = removed[KEY].map(src)
+    return df[~mask].reset_index(drop=True), removed.reset_index(drop=True)
+
+
 def split_re(df: pd.DataFrame):
     re_df   = df[df["contains_re"]].drop(columns="contains_re").reset_index(drop=True)
     re_free = df[~df["contains_re"]].drop(columns="contains_re").reset_index(drop=True)
@@ -238,6 +287,9 @@ def main() -> None:
                    help="Keep known ferrimagnets (default: drop them). Their DFT/collinear Ms "
                         "is the uncompensated sublattice sum, not the net saturation "
                         "magnetisation.")
+    p.add_argument("--keep-validation", action="store_true",
+                   help="do NOT remove the validation compounds from the training data "
+                        "(used for the experimental-simulation-ms copies)")
     args = p.parse_args()
     data_dir = Path(args.data_dir)
     out_dir = Path(args.out_dir)
@@ -245,6 +297,20 @@ def main() -> None:
 
     df = process(data_dir, ms_threshold=args.ms_threshold,
                  include_ferrimagnets=args.include_ferrimagnets)
+    excl_path = out_dir / "excluded_validation_compounds.csv"
+    if args.keep_validation:
+        print("Validation compounds KEPT in the data (--keep-validation)")
+        if excl_path.exists():
+            excl_path.unlink()
+    else:
+        n_before = len(df)
+        attrs = dict(df.attrs)
+        df, removed = exclude_validation(df, root)
+        df.attrs.update(attrs)
+        removed.to_csv(excl_path, index=False)
+        print(f"Removed {len(removed)} hold-out compounds from the training data "
+              f"(see {excl_path}): {', '.join(removed['formula'])}")
+        print(f"  {n_before} -> {len(df)} compositions")
     re_df, re_free = split_re(df)
 
     df.drop(columns="contains_re").to_csv(out_dir / "Experimental_Ms_all.csv", index=False)
