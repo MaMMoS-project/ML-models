@@ -179,7 +179,7 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=0, help="Seed for the placeholder material_id.")
     p.add_argument("--unique-ids", action="store_true",
                    help="Use unique sequential material_id instead of the random placeholder.")
-    args = p.parse_args()
+    args = p.parse_args(args=[])
     build_merged_dataset(args.preprocessed_dir, args.out, seed=args.seed, unique_ids=args.unique_ids)
 
 
