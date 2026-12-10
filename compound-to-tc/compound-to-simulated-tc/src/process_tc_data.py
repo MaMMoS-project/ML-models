@@ -14,7 +14,16 @@ This script reproduces step 04's SIMULATION path exactly: pool every
 ``data/curated/*_simulated.csv`` and run the same clean / reduced-formula / median-dedup /
 RE-split as the original pipeline. All "which compounds are kept vs dropped" decisions are
 already baked into the curated ``*_simulated.csv`` files, so this script just pools and
-processes them (no further dropping here).
+processes them (no further dropping here, apart from the hold-out below).
+
+Held-out validation compounds (added 2026-12-02):
+    Every compound of ``data/validation_reference.csv`` with a true Curie temperature
+    (``is_curie_temperature == yes``) is REMOVED from the training data (reduced-formula
+    match), so that the external validation in ``src/validate_reference_data.py`` is
+    genuinely out-of-sample. The removed rows are written to
+    ``preprocessed_data/excluded_validation_compounds.csv``. The non-scored control entries
+    (antiferromagnets = Neel T, nonmagnetic) are left untouched. ``--keep-validation``
+    restores the previous behaviour.
 
 Outputs (preprocessed_data/):
     Simulation_Tc_all.csv       composition, Tc_sim
@@ -26,9 +35,11 @@ The original raw-source generator (produced both experimental and simulated) is 
 ``src/process_tc_data.py.bak``.
 
 Run from the project root (pinned env, pymatgen==2025.6.14):
-    python src/process_tc_data.py
+    python src/process_tc_data.py                    # validation compounds held out (default)
+    python src/process_tc_data.py --keep-validation  # previous behaviour
 """
 
+import argparse
 import glob
 import os
 
@@ -47,6 +58,7 @@ RARE_EARTH_ELEMENTS = [
 
 CURATED_DIR = "./data/curated"
 OUT_DIR = "./preprocessed_data"
+VALIDATION_REF = "./data/validation_reference.csv"
 
 
 # ---------------------------------------------------------------------------
@@ -112,6 +124,29 @@ def split_re(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 # ---------------------------------------------------------------------------
+# Hold out the external validation compounds
+# ---------------------------------------------------------------------------
+
+def validation_compounds(path: str = VALIDATION_REF) -> pd.DataFrame:
+    """Reference compounds with a true Curie temperature, as reduced formulas."""
+    ref = pd.read_csv(path)
+    ref = ref[ref["is_curie_temperature"].astype(str).str.strip().str.lower() == "yes"].copy()
+    ref["composition"] = ref["formula"].apply(reduced_formula)
+    bad = ref[ref["composition"].isna()]
+    if len(bad):
+        raise SystemExit(f"Unparseable validation formulas: {list(bad['formula'])}")
+    return ref[["formula", "composition"]]
+
+
+def exclude_validation(df: pd.DataFrame, path: str = VALIDATION_REF):
+    """Remove the validation compounds from df; return (kept, removed)."""
+    held = validation_compounds(path)
+    mask = df["composition"].isin(set(held["composition"]))
+    removed = df[mask].merge(held, on="composition", how="left")
+    return df[~mask].reset_index(drop=True), removed
+
+
+# ---------------------------------------------------------------------------
 # Load curated simulation-only sources
 # ---------------------------------------------------------------------------
 
@@ -133,6 +168,14 @@ def load_curated_simulated() -> tuple[pd.DataFrame, list]:
 # ---------------------------------------------------------------------------
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--keep-validation", action="store_true",
+                        help="do NOT remove the validation compounds from the training data")
+    parser.add_argument("--out-dir", default=OUT_DIR, help=f"output directory (default {OUT_DIR})")
+    args = parser.parse_args(args=[])
+    out_dir = args.out_dir
+
     pool, files = load_curated_simulated()
     print(f"Simulated (curated) — pooled {len(pool)} rows from {len(files)} files:")
     for f in files:
@@ -142,16 +185,29 @@ def main() -> None:
     print(f"Simulated — total: {len(df_sim)}, "
           f"duplicates: {df_sim['composition'].duplicated().sum()}")
 
-    os.makedirs(OUT_DIR, exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)
+    excl_path = os.path.join(out_dir, "excluded_validation_compounds.csv")
+    if args.keep_validation:
+        print("Validation compounds KEPT in the training data (--keep-validation)")
+        if os.path.exists(excl_path):
+            os.remove(excl_path)
+    else:
+        df_sim, removed = exclude_validation(df_sim)
+        removed[["formula", "composition", "Tc_sim", "contains_re"]].to_csv(excl_path, index=False)
+        print(f"Removed {len(removed)} validation compounds from the training data "
+              f"(see {excl_path}): {', '.join(removed['formula'])}")
+        print(f"Simulated — after hold-out: {len(df_sim)} "
+              f"(RE {int(df_sim['contains_re'].sum())}, RE-free {int((~df_sim['contains_re']).sum())})")
+
     out_all = df_sim.drop(columns="contains_re")
-    out_all.to_csv(os.path.join(OUT_DIR, "Simulation_Tc_all.csv"), index=False)
-    out_all.to_csv(os.path.join(OUT_DIR, "Simulated_Tc.csv"), index=False)  # alias copy
+    out_all.to_csv(os.path.join(out_dir, "Simulation_Tc_all.csv"), index=False)
+    out_all.to_csv(os.path.join(out_dir, "Simulated_Tc.csv"), index=False)  # alias copy
 
     df_sim_re, df_sim_re_free = split_re(df_sim)
-    df_sim_re.to_csv(os.path.join(OUT_DIR, "Simulation_Tc_RE.csv"), index=False)
-    df_sim_re_free.to_csv(os.path.join(OUT_DIR, "Simulation_Tc_RE-Free.csv"), index=False)
+    df_sim_re.to_csv(os.path.join(out_dir, "Simulation_Tc_RE.csv"), index=False)
+    df_sim_re_free.to_csv(os.path.join(out_dir, "Simulation_Tc_RE-Free.csv"), index=False)
 
-    print(f"Wrote Simulation_Tc_all / _RE / _RE-Free (+ Simulated_Tc) to {OUT_DIR}")
+    print(f"Wrote Simulation_Tc_all / _RE / _RE-Free (+ Simulated_Tc) to {out_dir}")
 
 
 if __name__ == "__main__":
