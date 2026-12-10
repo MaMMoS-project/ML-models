@@ -387,6 +387,7 @@ MAE and RMSE in Kelvin lower is better.
 > RE-Free 383, All 1,528), so the per-split variance is sizeable (note the ± std).
 
 ### Best model per dataset (ensemble mean ± std)
+Latest run: re_features: true, N = 10 members.
 
 | Dataset | Rows | Model | Embedding | R² | MAE (K) | RMSE (K) |
 | ------- | ---: | ----- | --------- | -: | ------: | -------: |
