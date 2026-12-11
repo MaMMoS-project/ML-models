@@ -290,7 +290,7 @@ def main() -> None:
     p.add_argument("--keep-validation", action="store_true",
                    help="do NOT remove the validation compounds from the training data "
                         "(used for the experimental-simulation-ms copies)")
-    args = p.parse_args()
+    args = p.parse_args(args=[])
     data_dir = Path(args.data_dir)
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
