@@ -10,28 +10,24 @@ project `compound-to-simulated-ms` is identical but targets the *simulated* (DFT
 > **Trained in log-space.** Ms spans ~6 orders of magnitude, so models are trained on
 > `log1p(Ms)`; `predict_ms.py` applies `expm1` so predictions come back in physical A/m.
 
-> **What the target actually is (important).** The source databases report the *collinear /
-> fully-aligned* magnetic moment per cell. For **ferromagnets** this equals the physical
-> saturation magnetisation, so metals/intermetallics predict well (~±10–20%). For
-> **ferrimagnets** (spinel ferrites, garnets like YIG, magnetite Fe₃O₄) it is the
-> *uncompensated* moment — the antiparallel sublattices are **not** cancelled — so the
-> training Ms, and hence the model, is several-fold **larger** than the true net Ms
-> (e.g. Fe₃O₄ training ≈ 1.6×10⁶ vs physical ≈ 4.8×10⁵ A/m). Read predictions for
-> ferrimagnetic oxides as the collinear moment, not the net saturation magnetisation.
-> (Deduplication uses the pymatgen *reduced formula*, so spellings like CoFe₂O₄ / Fe₂CoO₄
-> are pooled.) See `first_model_analysis.txt` and `further_improvements.txt`.
->
-> **You can verify this yourself.** `data/validation_ferrimagnetic_compounds_reference.csv` lists 13 known
-> ferrimagnets with their *measured net* Ms. Run
-> `python src/validate_reference_data.py --ref data/validation_ferrimagnetic_compounds_reference.csv`
-> and you will see the model over-predict every one — median ≈ +360 %, e.g. Fe₃O₄ +259 %,
-> YIG +503 %, up to +9700 % for Gd₃Fe₅O₁₂ (near its compensation point) — confirming that
-> the learned quantity is the collinear moment, not the net Ms.
+> **What the target is (important).** The model is trained on **genuinely measured**
+> saturation magnetisation, pooled from literature compilations, the Bhandari tables and the
+> NEMAD magnetic-materials database (`Experimental == True` rows only). **Materials Project is
+> deliberately excluded**: its `total_magnetization` is a DFT value — the *collinear /
+> uncompensated* sublattice moment, not a measurement — which over-estimates ferrimagnets
+> several-fold. Because the labels are now real *net* Ms, the model reproduces the physical
+> saturation magnetisation, **including for ferrimagnets**: on the held-out reference set it now
+> predicts Fe₃O₄ ≈ 0.39 (real ≈ 0.48), YIG ≈ 0.21 (real ≈ 0.14) and MnFe₂O₄ ≈ 0.29 (real ≈ 0.40)
+> MA/m — versus the old MP-DFT model's +252 %…+554 % over-predictions. The residual bias is now a
+> mild *under*-prediction of the strongest ferromagnets (e.g. pure Fe), a consequence of the
+> smaller, noisier genuinely-measured dataset (4,557 compounds vs the old 9,939 MP-DFT ones).
+> (Deduplication uses the pymatgen *reduced formula*, so spellings like CoFe₂O₄ / Fe₂CoO₄ are
+> pooled.) See `first_model_analysis.txt` and `further_improvements.txt`.
 
 ## Pipeline overview
 
 ```
-data/<raw sources>                         (per-project copies of the 7 raw files)
+data/raw/<sources>                         (literature + Bhandari I/XIII + NEMAD; no Materials Project)
   └─ src/preprocess_ms_data.py   ──► preprocessed_data/Experimental_Ms{,_all,_RE,_RE-Free}.csv
        └─ src/create_embeddings.py        ──► outputs/*_w_embeddings.pkl        (200-D)
             └─ src/compress_embeddings_pca.py ──► outputs/*_w_embeddings_PCA.pkl (+PCA 8/16/32/64)
@@ -59,11 +55,13 @@ Python ≥ 3.12. Create a venv and install `requirements.txt`:
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
-(The SLURM scripts `source .venv/bin/activate`; adjust if your environment differs.)
+(On the cluster the SLURM scripts load `python-waterboa/2025.06` + `cuda/13.0` and `source` the
+shared `BSW` venv — adjust the `source` line if your environment differs. `clean.sh` wipes all
+generated outputs to force a fresh run.)
 
 ## 1. Pre-process the raw data
 
-`src/preprocess_ms_data.py` reads the raw **experimental** Ms sources from `data/`, converts
+`src/preprocess_ms_data.py` reads the raw **experimental** Ms sources from `data/raw/`, converts
 each to A/m, pools all values per composition into a **single median** (no mean, no
 median-of-medians), flags rare-earth membership (pymatgen), drops unparsable formulae,
 **drops low-Ms compounds** (`--ms-threshold`, default 50000 A/m, as in `my_ms`), and by
@@ -75,24 +73,48 @@ python src/preprocess_ms_data.py --include-ferrimagnets   # keep known ferrimagn
 python src/preprocess_ms_data.py --ms-threshold 0   # keep all Ms magnitudes
 ```
 
-**`--include-ferrimagnets`** (default: off → ferrimagnets dropped). For ferrimagnets the
-training Ms is the *collinear / uncompensated* moment, not the net saturation magnetisation
-(see the "What the target actually is" note above), so by default the script removes the
+**Held-out validation compounds (since 2026-12-02).** By default every ferro-/ferrimagnetic
+compound (`is_ferro_or_ferri = yes`) of `data/validation_reference.csv` and
+`data/validation_ferrimagnetic_compounds_reference.csv` is
+removed from the training data (reduced-formula match), so that the external validation is
+genuinely out-of-sample; the removed rows are listed in
+`preprocessed_data/excluded_validation_compounds.csv`. The non-magnetic controls stay.
+With the regenerated NEMAD data (2026-12-02, `extract_ms.py … --z-anchor`; a first regeneration without `--z-anchor` was wrong and has been discarded) this removes **14** compounds (Co, CrO2, Fe, FeCo, Gd, LiFe5O8, Cu2MnAl, MnAs, MnBi, Co2MnSi, Nd2Fe14B, Ni, Sm2Co17, SmCo5): 4,571 -> **4,557** compositions (RE 3,056 / RE-free 1,501). `--keep-validation` restores the previous behaviour (byte-identical files); it is used to
+build the copies in `experimental-simulation-relations/experimental-simulation-ms/preprocessed_data/`,
+whose pair data keep all compounds. `src/validate_reference_data.py` writes an `in_training`
+column (all ferro-/ferrimagnetic rows should be `no`) and reports the errors separately for
+compounds in and not in the training data.
+
+The validation is run by `run_1node-predict.sh` (since 2026-12-02): `table_validate_reference.csv` and `table_validate_ferri_reference.csv`.
+
+**`--include-ferrimagnets`** (default: off → ferrimagnets dropped). This default is inherited
+from the earlier Materials-Project-based version of this project and from the sibling project
+`compound-to-simulated-ms`, where the Ms of a ferrimagnet is the *collinear / uncompensated*
+DFT moment rather than the net magnetisation. With the genuinely measured data used now (see
+the "What the target is" note above) that reason no longer applies — the measured values of
+ferrimagnets are their real net Ms — and the default is kept only so that both Ms projects
+treat the same compounds alike. By default the script therefore still removes the
 compounds it can confidently identify as ferrimagnetic — magnetite (Fe₃O₄), classic spinel
 ferrites (MFe₂O₄), iron garnets (R₃Fe₅O₁₂) and hexaferrites (MFe₁₂O₁₉) — a **curated,
-high-confidence subset** (~18, to be extended). The script prints a warning either way:
+high-confidence subset** (**5** compounds in the current data: BaFe₁₂O₁₉, SrFe₁₂O₁₉, CoFe₂O₄,
+Sr₀.₇La₀.₃Fe₁₂O₁₉ and Sr₀.₇Pr₀.₃Fe₁₂O₁₉; the rule is to be extended). The script prints a warning
+either way:
 - default → `CAREFUL: the dataset MAY STILL CONTAIN UNKNOWN ferrimagnets` (composition cannot
   identify ferrimagnetism in general);
 - with the flag → `CAREFUL: N KNOWN ferrimagnets ARE INCLUDED`.
 
-Raw sources (in `data/`) and their conversion to A/m:
+Raw sources (in `data/raw/`) and their conversion to A/m:
 
 | source | sep | composition col | value col | → A/m |
 |---|---|---|---|---|
 | `literature_values.csv` | `;` | `Compound` | `mu0Ms (T)` | `/ µ0` |
 | `Bhandari_I_exp.csv` | `\|` | `Material` | `Ms_exp (MA/m)` | `× 1e6` |
 | `Bhandari_XIII_exp.csv` | `\|` | `Material` | `Ms (MA/m)` | `× 1e6` |
-| `mp_fm_dedup_exp_data.csv` | `,` | `formula_pretty` | `total_magnetization_normalized_vol` | `× µ_B/Å³` |
+| `Nemad_extracted_Ms.csv` | `,` (`#`-headers) | `composition` | `Ms` | already A/m |
+
+**Materials Project is intentionally NOT a source** — its `total_magnetization` is a DFT value
+(the collinear/uncompensated moment), not a measurement, so the `load_mp_exp` loader is kept in
+the code for reference but deliberately left out of `EXP_LOADERS`.
 
 Outputs (`preprocessed_data/`): `Experimental_Ms.csv` (composition, Ms, contains_re),
 `Experimental_Ms_all.csv`, `Experimental_Ms_RE.csv`, `Experimental_Ms_RE-Free.csv`.
@@ -117,16 +139,22 @@ python src/train_ms_re.py
 python src/train_ms_re_free.py
 ```
 
-Which model families run is set in **`training_config.yaml`** (currently **LightGBM + RF**,
-`re_features: true`). Training is in `log1p(Ms)` space; metrics/plots are reported in log1p
+Which model families run is set in **`training_config.yaml`** (currently **all four** — Linear,
+Random Forest, LightGBM, MLP — with `re_features: true`). Training is in `log1p(Ms)` space; metrics/plots are reported in log1p
 units. Outputs: `results/onnx_models/<Dataset>_<emb>_<model>[_refeats]_e<N>.onnx`,
 per-dataset `*_results[_agg].csv`, and `results/exp_ms_best_by_dataset.csv`.
 
 ### Configuration (`training_config.yaml`)
-- `re_features: true` — append 7 rare-earth physics features → 207-D input; ONNX gets a
-  `_refeats` suffix (raw_200D only). `predict_ms` computes & appends them automatically.
-- `models:` — per-family `enabled` / `ensemble`. Only the best + 2nd-best families
-  (LightGBM, Random Forest) are enabled; Linear and MLP are disabled (far behind on Ms).
+- `re_features: true` — append 7 rare-earth physics features → 207-D input; the ONNX file gets a
+  `_refeats` suffix. **All embedding variants (raw_200D + PCA 8/16/32/64) are ONNX-exportable**: a
+  `_pca_passthrough` helper folds the embedding-only PCA and the feature pass-through into one
+  equivalent PCA over the full 207-D input, so PCA + scaler are baked into the graph and the ONNX
+  consumes the raw `[embedding | RE features]` vector. `predict_ms` computes & appends the RE
+  features automatically.
+- `models:` — per-family `enabled` / `ensemble`. All four families are enabled; **RF and LightGBM
+  dominate** (they take every per-dataset best), Linear is well behind, and the **MLP is numerically
+  unstable** on this small dataset (a few ensemble members produce extreme A/m outliers via
+  `expm1`). The deployed best models are therefore all RF or LGBM.
 
 ## 5. Predict
 
@@ -147,16 +175,16 @@ python src/predict_ms.py --compound Fe --best --no-disclaimer   # suppress the d
 
 > **Are these compounds actually new?** `python -m src.check_new_materials` cross-checks every
 > formula in `new_materials.txt` against the raw sources, the training set, and the validation
-> references (matched by reduced formula) and writes `new_materials_known.txt`. For the shipped
-> list all 8 are already present in the data — so predicting them is in-sample, not a
-> generalisation test.
+> references (matched by reduced formula) and writes `new_materials_known.txt`. Re-run it after any
+> data change — whether the shipped formulas are in-sample or genuinely new depends on the current
+> training set.
 
-**Reliability disclaimer.** By default `predict_ms.py` prints a disclaimer to **stderr**
-before predicting (except for `--list`), warning that the learned target is the DFT
-collinear moment — correct for ferromagnets but an over-estimate for ferri-/antiferromagnets
-(ferrites, garnets, oxides), so predictions must be checked and used with care. It goes to
-stderr, so it never pollutes the machine-readable table on stdout. Pass **`--no-disclaimer`**
-to suppress it (e.g. for scripted/batch use).
+**Reliability disclaimer.** By default `predict_ms.py` prints a disclaimer to **stderr** before
+predicting (except for `--list`); it goes to stderr so it never pollutes the machine-readable table
+on stdout. Pass **`--no-disclaimer`** to suppress it (e.g. for scripted/batch use). Note: the
+disclaimer text baked into `predict_ms.py` still describes the old MP-DFT behaviour (ferrimagnet
+over-prediction) and is **outdated** for this genuinely-measured model — it should be revised.
+Predictions remain a model estimate and antiferromagnet/compensated cases should still be sanity-checked.
 
 `--best`/`--all` auto-detect rare-earth content and pick the right dataset's model(s). The
 RE and RE-Free models do not extrapolate across the RE boundary, so `predict_ms` **refuses**
@@ -164,84 +192,128 @@ a mismatched `--model` (use an `All_*` model, which is valid for both).
 
 ## 6. Results
 
-All models trained with the default option where known ferrimagnets are dropped and ms-threshold is 50000 (A/m).
+All models trained with the default options (known ferrimagnets dropped, `--ms-threshold 50000`,
+validation compounds held out). Current run (2026-12-02): prep job 33210697, training jobs 33210786 (RE),
+33210788 (RE-free), 33210789 (ALL), predict/validation job 33211950.
+Training set after reduced-formula dedup, the threshold, ferrimagnet removal and the hold-out of the
+14 validation compounds: **4,557 compounds** (RE 3,056 / RE-free 1,501; 3,054 / 1,499 / 4,553 after
+dropping un-embeddable formulas), from the genuinely-measured sources only — **no Materials Project**.
+Metrics are the ensemble mean ± std over ten random 80/20 splits in `log1p(Ms)` space; `MAE_Am` is
+the mean absolute error back in A/m and `MedRelErr` the median relative error.
 
 ### Best model per dataset
 
 | Dataset | Embedding | Model |  N |    R² | R² Std |   MAE | MAE Std |  RMSE | RMSE Std |    MAE_Am | MedRelErr |
 | ------- | --------- | ----- | -: | ----: | -----: | ----: | ------: | ----: | -------: | --------: | --------: |
-| RE      | raw_200D  | LGBM  | 10 | 0.891 |  0.008 | 0.215 |   0.006 | 0.323 |    0.010 | 66465.866 |     0.132 |
-| All     | raw_200D  | LGBM  | 10 | 0.805 |  0.010 | 0.279 |   0.004 | 0.389 |    0.009 | 71940.701 |     0.192 |
-| RE-Free | raw_200D  | LGBM  | 10 | 0.744 |  0.012 | 0.303 |   0.007 | 0.408 |    0.010 | 72449.077 |     0.219 |
+| All     | raw_200D  | LGBM  | 10 | 0.620 |  0.024 | 0.330 |   0.013 | 0.497 |    0.019 | 153967 |     0.190 |
+| RE      | pca_8     | RF    | 10 | 0.614 |  0.030 | 0.335 |   0.017 | 0.502 |    0.030 | 163525 |     0.204 |
+| RE-Free | raw_200D  | LGBM  | 10 | 0.609 |  0.037 | 0.350 |   0.017 | 0.506 |    0.028 | 143649 |     0.221 |
+
+> **Compared with the run before the validation hold-out** (2026-11-06; 4,464 compounds, old NEMAD
+> file) the scores are within about one standard deviation for RE (0.621→0.614) and slightly higher
+> for All (0.603→0.620) and RE-free (0.552→0.609); the best model per dataset changed (RE: LGBM
+> PCA-16 → RF PCA-8; All: RF PCA-16 → LGBM raw-200D; RE-free: RF raw-200D → LGBM raw-200D), but
+> the top models of every dataset lie within one standard deviation of each other.
+>
+> **Compared with the earlier (MP-dominated) run** the headline R² is lower (RE 0.89→0.61,
+> All 0.81→0.62, RE-free 0.74→0.61): the old numbers were obtained on self-consistent DFT values,
+> whereas this model learns genuinely measured — noisier and scarcer — Ms. In exchange it fixes the
+> ferrimagnet over-prediction (see the target note at the top: Fe₃O₄ +252%→−17%, YIG +554%→+48%).
+> **RF and LGBM take every per-dataset best**; Linear is far behind and the MLP is numerically
+> unstable on this small dataset, so the detailed tables below report the robust `MedRelErr` rather
+> than `MAE_Am`.
 
 ### Results All-Materials
 
-| Dataset | Embedding | Model | Ensemble Members | R2 (mean ± std) | MAE (mean ± std) | RMSE (mean ± std) | MAE_Am (mean ± std) | MedRelErr (mean ± std) |
-|---|---|---|---:|---|---|---|---|---|
-| All | raw_200D | LGBM | 10 | 0.804 ± 0.012 | 0.279 ± 0.004 | 0.390 ± 0.009 | 72240 ± 1500 | 0.192 ± 0.005 |
-| All | pca_64 | LGBM | 10 | 0.779 ± 0.010 | 0.304 ± 0.005 | 0.416 ± 0.007 | 79148 ± 3300 | 0.218 ± 0.004 |
-| All | pca_32 | LGBM | 10 | 0.782 ± 0.010 | 0.298 ± 0.004 | 0.411 ± 0.010 | 77500 ± 4000 | 0.210 ± 0.003 |
-| All | pca_16 | LGBM | 10 | 0.758 ± 0.009 | 0.317 ± 0.005 | 0.428 ± 0.007 | 82200 ± 2700 | 0.226 ± 0.006 |
-| All | pca_8 | LGBM | 10 | 0.668 ± 0.011 | 0.381 ± 0.006 | 0.505 ± 0.007 | 101000 ± 2300 | 0.278 ± 0.004 |
-| All | raw_200D | MLP | 10 | 0.752 ± 0.014 | 0.330 ± 0.017 | 0.438 ± 0.017 | 104000 ± 18000 | 0.246 ± 0.022 |
-| All | pca_64 | MLP | 10 | 0.767 ± 0.015 | 0.314 ± 0.011 | 0.425 ± 0.012 | 90500 ± 6000 | 0.226 ± 0.009 |
-| All | pca_32 | MLP | 10 | 0.767 ± 0.012 | 0.316 ± 0.010 | 0.425 ± 0.012 | 88000 ± 5000 | 0.227 ± 0.007 |
-| All | pca_16 | MLP | 10 | 0.664 ± 0.090 | 0.366 ± 0.015 | 0.474 ± 0.013 | 102000 ± 6000 | 0.280 ± 0.014 |
-| All | pca_8 | MLP | 10 | 0.597 ± 0.012 | 0.440 ± 0.010 | 0.558 ± 0.011 | 123000 ± 5000 | 0.342 ± 0.008 |
-| All | raw_200D | RF | 10 | 0.766 ± 0.009 | 0.320 ± 0.005 | 0.430 ± 0.006 | 84300 ± 2500 | 0.233 ± 0.008 |
-| All | pca_64 | RF | 10 | 0.733 ± 0.007 | 0.348 ± 0.004 | 0.457 ± 0.007 | 92000 ± 2500 | 0.260 ± 0.006 |
-| All | pca_32 | RF | 10 | 0.747 ± 0.009 | 0.338 ± 0.004 | 0.443 ± 0.006 | 91300 ± 3500 | 0.253 ± 0.004 |
-| All | pca_16 | RF | 10 | 0.739 ± 0.009 | 0.340 ± 0.005 | 0.450 ± 0.009 | 91500 ± 2500 | 0.252 ± 0.007 |
-| All | pca_8 | RF | 10 | 0.673 ± 0.010 | 0.382 ± 0.006 | 0.505 ± 0.007 | 103000 ± 2500 | 0.281 ± 0.005 |
-| All | raw_200D | Linear | 10 | 0.580 ± 0.018 | 0.458 ± 0.007 | 0.570 ± 0.010 | 180000 ± 22000 | 0.360 ± 0.008 |
-| All | pca_64 | Linear | 10 | 0.582 ± 0.019 | 0.457 ± 0.007 | 0.570 ± 0.010 | 180000 ± 23000 | 0.360 ± 0.006 |
-| All | pca_32 | Linear | 10 | 0.568 ± 0.018 | 0.466 ± 0.007 | 0.579 ± 0.009 | 180000 ± 18000 | 0.371 ± 0.007 |
-| All | pca_16 | Linear | 10 | 0.497 ± 0.017 | 0.505 ± 0.010 | 0.630 ± 0.012 | 175000 ± 11000 | 0.402 ± 0.012 |
-| All | pca_8 | Linear | 10 | 0.365 ± 0.019 | 0.570 ± 0.010 | 0.704 ± 0.010 | 179000 ± 6000 | 0.461 ± 0.009 |
+Metrics in `log1p(Ms)` space (the training space); MedRelErr is the median relative error in A/m.
+
+| Dataset | Embedding | Model | N | R² (mean ± std) | MAE (mean ± std) | RMSE (mean ± std) | MedRelErr |
+|---|---|---|---:|---|---|---|---|
+| All | raw_200D | LGBM | 10 | 0.620 ± 0.024 | 0.330 ± 0.013 | 0.497 ± 0.019 | 0.190 |
+| All | pca_16 | RF | 10 | 0.618 ± 0.020 | 0.337 ± 0.011 | 0.499 ± 0.016 | 0.207 |
+| All | pca_8 | RF | 10 | 0.616 ± 0.017 | 0.341 ± 0.010 | 0.500 ± 0.014 | 0.214 |
+| All | raw_200D | RF | 10 | 0.614 ± 0.021 | 0.335 ± 0.012 | 0.501 ± 0.018 | 0.200 |
+| All | pca_16 | LGBM | 10 | 0.611 ± 0.017 | 0.345 ± 0.011 | 0.503 ± 0.014 | 0.216 |
+| All | pca_32 | RF | 10 | 0.611 ± 0.022 | 0.340 ± 0.012 | 0.503 ± 0.017 | 0.208 |
+| All | pca_64 | LGBM | 10 | 0.607 ± 0.024 | 0.338 ± 0.013 | 0.506 ± 0.018 | 0.198 |
+| All | pca_32 | LGBM | 10 | 0.606 ± 0.020 | 0.350 ± 0.011 | 0.507 ± 0.016 | 0.222 |
+| All | pca_8 | LGBM | 10 | 0.602 ± 0.024 | 0.347 ± 0.013 | 0.510 ± 0.016 | 0.216 |
+| All | pca_64 | RF | 10 | 0.590 ± 0.024 | 0.350 ± 0.013 | 0.517 ± 0.019 | 0.210 |
+| All | pca_32 | MLP | 10 | 0.362 ± 0.038 | 0.491 ± 0.023 | 0.645 ± 0.024 | 0.349 |
+| All | pca_16 | MLP | 10 | 0.354 ± 0.044 | 0.498 ± 0.018 | 0.649 ± 0.019 | 0.355 |
+| All | pca_8 | MLP | 10 | 0.340 ± 0.049 | 0.501 ± 0.026 | 0.656 ± 0.025 | 0.357 |
+| All | raw_200D | Linear | 10 | 0.238 ± 0.024 | 0.552 ± 0.013 | 0.705 ± 0.016 | 0.407 |
+| All | pca_64 | Linear | 10 | 0.233 ± 0.021 | 0.556 ± 0.011 | 0.707 ± 0.015 | 0.416 |
+| All | pca_32 | Linear | 10 | 0.216 ± 0.025 | 0.563 ± 0.012 | 0.715 ± 0.016 | 0.417 |
+| All | pca_8 | Linear | 10 | 0.202 ± 0.023 | 0.572 ± 0.011 | 0.721 ± 0.015 | 0.424 |
+| All | pca_16 | Linear | 10 | 0.201 ± 0.027 | 0.571 ± 0.012 | 0.722 ± 0.017 | 0.422 |
+| All | raw_200D | MLP | 10 | 0.181 ± 0.053 | 0.543 ± 0.013 | 0.730 ± 0.026 | 0.381 |
+| All | pca_64 | MLP | 10 | 0.074 ± 0.482 | 0.510 ± 0.039 | 0.758 ± 0.178 | 0.356 |
 
 ### Results RE-Materials
 
-| Dataset | Embedding | Model  | Ensembles | R² (mean ± std) | MAE (mean ± std) | RMSE (mean ± std) | MAE_Am (mean ± std) | MedRelErr (mean ± std) |
-| ------- | --------- | ------ | --------- | --------------- | ---------------- | ----------------- | ------------------- | ---------------------- |
-| RE      | raw_200D  | LGBM   | 10        | 0.887 ± 0.014   | 0.216 ± 0.006    | 0.324 ± 0.011     | 67268 ± 3702        | 0.134 ± 0.012          |
-| RE      | pca_8     | LGBM   | 10        | 0.873 ± 0.010   | 0.235 ± 0.006    | 0.352 ± 0.004     | 75710 ± 5295        | 0.148 ± 0.010          |
-| RE      | pca_16    | LGBM   | 10        | 0.879 ± 0.008   | 0.228 ± 0.007    | 0.344 ± 0.010     | 72332 ± 4029        | 0.142 ± 0.008          |
-| RE      | pca_32    | LGBM   | 10        | 0.882 ± 0.007   | 0.225 ± 0.005    | 0.339 ± 0.009     | 71051 ± 3406        | 0.141 ± 0.009          |
-| RE      | pca_64    | LGBM   | 10        | 0.877 ± 0.007   | 0.227 ± 0.006    | 0.340 ± 0.008     | 70557 ± 3681        | 0.139 ± 0.009          |
-| RE      | raw_200D  | RF     | 10        | 0.875 ± 0.011   | 0.239 ± 0.005    | 0.350 ± 0.012     | 75096 ± 3404        | 0.148 ± 0.009          |
-| RE      | pca_8     | RF     | 10        | 0.866 ± 0.011   | 0.247 ± 0.008    | 0.361 ± 0.014     | 79367 ± 4757        | 0.156 ± 0.010          |
-| RE      | pca_16    | RF     | 10        | 0.866 ± 0.012   | 0.244 ± 0.008    | 0.360 ± 0.014     | 78163 ± 4775        | 0.153 ± 0.012          |
-| RE      | pca_32    | RF     | 10        | 0.865 ± 0.009   | 0.247 ± 0.006    | 0.362 ± 0.010     | 77828 ± 2641        | 0.154 ± 0.010          |
-| RE      | pca_64    | RF     | 10        | 0.862 ± 0.009   | 0.254 ± 0.006    | 0.369 ± 0.007     | 79405 ± 3180        | 0.158 ± 0.009          |
-| RE      | pca_8     | MLP    | 10        | 0.709 ± 0.045   | 0.407 ± 0.049    | 0.545 ± 0.047     | 163078 ± 20209      | 0.297 ± 0.040          |
-| RE      | pca_16    | MLP    | 10        | 0.717 ± 0.054   | 0.410 ± 0.049    | 0.539 ± 0.052     | 162142 ± 31318      | 0.306 ± 0.026          |
-| RE      | pca_32    | MLP    | 10        | 0.679 ± 0.075   | 0.431 ± 0.055    | 0.575 ± 0.048     | 179526 ± 28900      | 0.348 ± 0.038          |
-| RE      | pca_64    | MLP    | 10        | 0.637 ± 0.056   | 0.475 ± 0.038    | 0.607 ± 0.046     | 226084 ± 32164      | 0.353 ± 0.027          |
-| RE      | raw_200D  | MLP    | 10        | 0.582 ± 0.071   | 0.488 ± 0.029    | 0.643 ± 0.052     | 231937 ± 81780      | 0.353 ± 0.022          |
-| RE      | raw_200D  | Linear | 10        | 0.694 ± 0.016   | 0.425 ± 0.011    | 0.540 ± 0.013     | 219462 ± 56967      | 0.337 ± 0.016          |
-| RE      | pca_8     | Linear | 10        | 0.635 ± 0.019   | 0.479 ± 0.013    | 0.599 ± 0.018     | 213785 ± 22918      | 0.376 ± 0.017          |
-| RE      | pca_16    | Linear | 10        | 0.677 ± 0.011   | 0.447 ± 0.009    | 0.561 ± 0.012     | 216574 ± 26191      | 0.354 ± 0.017          |
-| RE      | pca_32    | Linear | 10        | 0.687 ± 0.015   | 0.435 ± 0.012    | 0.548 ± 0.012     | 211906 ± 61996      | 0.344 ± 0.015          |
-| RE      | pca_64    | Linear | 10        | 0.696 ± 0.010   | 0.429 ± 0.010    | 0.545 ± 0.013     | 224570 ± 70548      | 0.340 ± 0.016          |
+Metrics in `log1p(Ms)` space (the training space); MedRelErr is the median relative error in A/m.
+
+| Dataset | Embedding | Model | N | R² (mean ± std) | MAE (mean ± std) | RMSE (mean ± std) | MedRelErr |
+|---|---|---|---:|---|---|---|---|
+| RE | pca_8 | RF | 10 | 0.614 ± 0.030 | 0.335 ± 0.017 | 0.502 ± 0.030 | 0.204 |
+| RE | pca_16 | RF | 10 | 0.612 ± 0.026 | 0.334 ± 0.015 | 0.503 ± 0.029 | 0.201 |
+| RE | raw_200D | LGBM | 10 | 0.608 ± 0.025 | 0.324 ± 0.015 | 0.506 ± 0.027 | 0.179 |
+| RE | pca_16 | LGBM | 10 | 0.606 ± 0.026 | 0.336 ± 0.015 | 0.507 ± 0.029 | 0.196 |
+| RE | pca_32 | LGBM | 10 | 0.605 ± 0.028 | 0.333 ± 0.013 | 0.508 ± 0.030 | 0.192 |
+| RE | pca_32 | RF | 10 | 0.601 ± 0.023 | 0.338 ± 0.013 | 0.510 ± 0.026 | 0.200 |
+| RE | pca_64 | LGBM | 10 | 0.599 ± 0.027 | 0.332 ± 0.014 | 0.512 ± 0.028 | 0.186 |
+| RE | raw_200D | RF | 10 | 0.597 ± 0.023 | 0.335 ± 0.014 | 0.513 ± 0.024 | 0.191 |
+| RE | pca_8 | LGBM | 10 | 0.597 ± 0.027 | 0.344 ± 0.016 | 0.513 ± 0.029 | 0.213 |
+| RE | pca_64 | RF | 10 | 0.593 ± 0.024 | 0.341 ± 0.014 | 0.516 ± 0.025 | 0.197 |
+| RE | pca_8 | MLP | 10 | 0.303 ± 0.058 | 0.507 ± 0.028 | 0.674 ± 0.033 | 0.343 |
+| RE | pca_16 | MLP | 10 | 0.286 ± 0.117 | 0.509 ± 0.047 | 0.681 ± 0.057 | 0.350 |
+| RE | raw_200D | Linear | 10 | 0.187 ± 0.053 | 0.558 ± 0.016 | 0.728 ± 0.028 | 0.407 |
+| RE | pca_64 | Linear | 10 | 0.183 ± 0.040 | 0.559 ± 0.015 | 0.730 ± 0.026 | 0.407 |
+| RE | pca_16 | Linear | 10 | 0.183 ± 0.036 | 0.566 ± 0.013 | 0.730 ± 0.021 | 0.413 |
+| RE | pca_8 | Linear | 10 | 0.180 ± 0.037 | 0.568 ± 0.014 | 0.731 ± 0.021 | 0.419 |
+| RE | pca_32 | Linear | 10 | 0.177 ± 0.036 | 0.565 ± 0.015 | 0.733 ± 0.023 | 0.411 |
+| RE | pca_32 | MLP | 10 | 0.151 ± 0.176 | 0.545 ± 0.051 | 0.741 ± 0.075 | 0.363 |
+| RE | raw_200D | MLP | 10 | 0.109 ± 0.086 | 0.571 ± 0.022 | 0.761 ± 0.036 | 0.396 |
+| RE | pca_64 | MLP | 10 | -0.767 ± 0.987 | 0.605 ± 0.060 | 1.039 ± 0.268 | 0.385 |
 
 ### Results RE-Free Materials
-| Dataset | Embedding | Model | Ensembles | R² (mean ± std) | MAE (mean ± std) | RMSE (mean ± std) | MAE_Am (mean ± std) | MedRelErr (mean ± std) |
-|---------|-----------|-------|-----------|-----------------|------------------|-------------------|---------------------|------------------------|
-| RE-Free | raw_200D  | LGBM  | 10        | 0.748 ± 0.024   | 0.303 ± 0.011    | 0.405 ± 0.012     | 72,938 ± 3,549      | 0.216 ± 0.011          |
-| RE-Free | pca_32    | LGBM  | 10        | 0.727 ± 0.024   | 0.320 ± 0.018    | 0.422 ± 0.018     | 77,538 ± 4,041      | 0.239 ± 0.015          |
-| RE-Free | pca_64    | LGBM  | 10        | 0.722 ± 0.025   | 0.324 ± 0.018    | 0.426 ± 0.019     | 78,758 ± 4,017      | 0.242 ± 0.014          |
-| RE-Free | raw_200D  | RF    | 10        | 0.704 ± 0.028   | 0.340 ± 0.020    | 0.438 ± 0.023     | 85,085 ± 5,724      | 0.260 ± 0.017          |
-| RE-Free | pca_32    | RF    | 10        | 0.682 ± 0.028   | 0.356 ± 0.026    | 0.454 ± 0.027     | 90,523 ± 5,897      | 0.274 ± 0.020          |
-| RE-Free | pca_64    | RF    | 10        | 0.657 ± 0.029   | 0.368 ± 0.029    | 0.472 ± 0.029     | 92,424 ± 6,548      | 0.281 ± 0.024          |
-| RE-Free | pca_8     | LGBM  | 10        | 0.555 ± 0.055   | 0.421 ± 0.028    | 0.534 ± 0.029     | 107,454 ± 6,588     | 0.324 ± 0.018          |
-| RE-Free | pca_16    | LGBM  | 10        | 0.667 ± 0.038   | 0.355 ± 0.026    | 0.467 ± 0.028     | 89,005 ± 5,584      | 0.267 ± 0.017          |
-| RE-Free | pca_32    | MLP   | 10        | 0.643 ± 0.047   | 0.374 ± 0.033    | 0.478 ± 0.034     | 97,771 ± 10,572     | 0.278 ± 0.023          |
-| RE-Free | pca_64    | MLP   | 10        | 0.641 ± 0.048   | 0.373 ± 0.035    | 0.477 ± 0.036     | 98,418 ± 12,137     | 0.276 ± 0.024          |
-| RE-Free | raw_200D  | MLP   | 10        | 0.630 ± 0.048   | 0.383 ± 0.036    | 0.485 ± 0.037     | 104,750 ± 12,354    | 0.296 ± 0.027          |
-| RE-Free | raw_200D  | Linear| 10        | 0.534 ± 0.028   | 0.441 ± 0.017    | 0.552 ± 0.019     | 127,747 ± 10,838    | 0.355 ± 0.015          |
-| RE-Free | pca_8     | Linear| 10        | 0.225 ± 0.027   | 0.577 ± 0.025    | 0.710 ± 0.019     | 153,320 ± 10,374    | 0.469 ± 0.013          |
-| RE-Free | pca_16    | Linear| 10        | 0.350 ± 0.058   | 0.523 ± 0.037    | 0.651 ± 0.028     | 139,384 ± 10,286    | 0.424 ± 0.018          |
-| RE-Free | pca_32    | Linear| 10        | 0.522 ± 0.035   | 0.450 ± 0.027    | 0.562 ± 0.028     | 128,812 ± 11,876    | 0.360 ± 0.019          |
-| RE-Free | pca_64    | Linear| 10        | 0.532 ± 0.035   | 0.443 ± 0.027    | 0.555 ± 0.028     | 129,901 ± 11,898    | 0.355 ± 0.019          |
-| RE-Free | pca_8     | MLP   | 10        | 0.435 ± 0.075   | 0.493 ± 0.049    | 0.607 ± 0.048     | 130,041 ± 14,578    | 0.395 ± 0.027          |
-| RE-Free | pca_16    | MLP   | 10        | 0.533 ± 0.057   | 0.447 ± 0.045    | 0.557 ± 0.047     | 120,158 ± 14,582    | 0.354 ± 0.029          |
+
+Metrics in `log1p(Ms)` space (the training space); MedRelErr is the median relative error in A/m.
+
+| Dataset | Embedding | Model | N | R² (mean ± std) | MAE (mean ± std) | RMSE (mean ± std) | MedRelErr |
+|---|---|---|---:|---|---|---|---|
+| RE-Free | raw_200D | LGBM | 10 | 0.609 ± 0.037 | 0.350 ± 0.017 | 0.506 ± 0.028 | 0.221 |
+| RE-Free | raw_200D | RF | 10 | 0.601 ± 0.036 | 0.359 ± 0.015 | 0.511 ± 0.028 | 0.232 |
+| RE-Free | pca_16 | RF | 10 | 0.596 ± 0.043 | 0.352 ± 0.020 | 0.515 ± 0.034 | 0.223 |
+| RE-Free | pca_32 | RF | 10 | 0.584 ± 0.038 | 0.363 ± 0.014 | 0.522 ± 0.029 | 0.235 |
+| RE-Free | pca_8 | RF | 10 | 0.578 ± 0.037 | 0.375 ± 0.016 | 0.526 ± 0.027 | 0.251 |
+| RE-Free | pca_64 | RF | 10 | 0.577 ± 0.044 | 0.367 ± 0.017 | 0.527 ± 0.033 | 0.239 |
+| RE-Free | pca_32 | LGBM | 10 | 0.571 ± 0.050 | 0.353 ± 0.022 | 0.530 ± 0.038 | 0.210 |
+| RE-Free | pca_64 | LGBM | 10 | 0.564 ± 0.046 | 0.364 ± 0.020 | 0.534 ± 0.034 | 0.227 |
+| RE-Free | pca_16 | LGBM | 10 | 0.562 ± 0.052 | 0.373 ± 0.022 | 0.536 ± 0.037 | 0.241 |
+| RE-Free | pca_8 | LGBM | 10 | 0.556 ± 0.048 | 0.382 ± 0.020 | 0.539 ± 0.033 | 0.255 |
+| RE-Free | pca_64 | Linear | 10 | 0.360 ± 0.042 | 0.506 ± 0.017 | 0.648 ± 0.022 | 0.370 |
+| RE-Free | raw_200D | Linear | 10 | 0.349 ± 0.037 | 0.508 ± 0.017 | 0.653 ± 0.021 | 0.367 |
+| RE-Free | pca_32 | Linear | 10 | 0.336 ± 0.032 | 0.516 ± 0.017 | 0.660 ± 0.021 | 0.377 |
+| RE-Free | pca_16 | Linear | 10 | 0.313 ± 0.032 | 0.525 ± 0.016 | 0.671 ± 0.021 | 0.385 |
+| RE-Free | pca_8 | Linear | 10 | 0.301 ± 0.035 | 0.531 ± 0.015 | 0.677 ± 0.019 | 0.392 |
+| RE-Free | pca_8 | MLP | 10 | 0.100 ± 0.158 | 0.594 ± 0.036 | 0.765 ± 0.050 | 0.422 |
+| RE-Free | pca_16 | MLP | 10 | -0.204 ± 0.299 | 0.627 ± 0.032 | 0.881 ± 0.100 | 0.430 |
+| RE-Free | raw_200D | MLP | 10 | -0.437 ± 0.265 | 0.669 ± 0.056 | 0.967 ± 0.072 | 0.434 |
+| RE-Free | pca_32 | MLP | 10 | -1.168 ± 0.982 | 0.752 ± 0.070 | 1.163 ± 0.243 | 0.472 |
+| RE-Free | pca_64 | MLP | 10 | -30.129 ± 38.509 | 2.192 ± 2.214 | 3.881 ± 2.427 | 0.691 |
+
+### Validation results (job 33211950)
+
+`table_validate_reference.csv` (28 ferro-/ferrimagnetic references) and
+`table_validate_ferri_reference.csv` (13 ferrimagnets). **None** of the references is in the training
+data (`in_training = no` for all), so this is a genuine out-of-sample check. Median |rel. error|
+**27.5 %** over the 28 references (ferrimagnet table: 17.4 %); before the hold-out the same
+models had seen 14 of the 28 compounds and reached 26 %. Rare-earth magnets are reproduced well
+(Nd₂Fe₁₄B −4 %, Sm₂Co₁₇ −12 %, SmCo₅ −34 %, Gd −21 %); the strongest 3d ferromagnets are
+under-predicted by 40–55 % (Fe −45 %, Co −54 %, FeCo −40 %, Ni₈₀Fe₂₀ −52 %, Co₂MnSi −48 %), Ni is
+reproduced (−4 %). Most ferrimagnetic oxides are within ±30 % (Fe₃O₄ −17 %, NiFe₂O₄ +2 %,
+SrFe₁₂O₁₉ −5 %, LiFe₅O₈ −7 %, Fe₂O₃ +8 %); the weak spinels CuFe₂O₄ / MgFe₂O₄ are over-predicted
+by +140 % / +148 %, YIG by +48 % and the near-compensated Gd₃Fe₅O₁₂ (0.013 MA/m, below the
+50,000 A/m training floor) by +2,523 %.
