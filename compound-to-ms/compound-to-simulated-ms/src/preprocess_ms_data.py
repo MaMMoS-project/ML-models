@@ -22,8 +22,13 @@ Ms is the simulated (DFT) saturation magnetisation in A/m.
 Raw SIMULATED sources (in data/) and their conversion to A/m:
     oqmd_stable.csv           csv      'composition'  'Ms' [T, = mu0*M]     / MU_0
     Bhandari_XII_sim.csv      sep=';'  'material'     'Ms (A/m)'            (already A/m)
-    mp_fm_dedup_sim_data.csv  csv      'formula_pretty'
+    MP_energy_filtered.csv    csv      'formula_pretty'
                               'total_magnetization_normalized_vol' [mu_B/A^3] * MU_B / A^3
+                              (replaces the former mp_fm_dedup_sim_data.csv; it contains only
+                               compounds whose lowest-formation-energy entry is ferromagnetic, and
+                               lists ALL FM entries of such a compound, also those at higher
+                               formation energy. All of them are kept; the usual reduced-formula
+                               median pooling then takes the median over them.)
 
 Usage:
     python -m src.preprocess_ms_data
@@ -135,14 +140,22 @@ def load_bhandari_xii(d: Path) -> pd.DataFrame:    # already A/m
     return _frame(df["material"], df["Ms (A/m)"])
 
 
-def load_mp_sim(d: Path) -> pd.DataFrame:          # mu_B / Angstrom^3 -> A/m
-    df = pd.read_csv(d / "mp_fm_dedup_sim_data.csv",
+def load_energy_filtered(d: Path) -> pd.DataFrame:  # mu_B / Angstrom^3 -> A/m
+    """FM magnetisations from MP_energy_filtered.csv (replaces mp_fm_dedup_sim_data.csv).
+
+    The file is produced by the energy filter (new_data_filter.py --mode all-fm): a compound is in
+    the file only if its lowest-formation-energy entry is ferromagnetic, and then ALL its FM entries
+    are listed, also those at a higher formation energy. All these rows are kept here; the
+    downstream reduced-formula pooling takes the median over them (together with the values of
+    the other sources), like for every other source.
+    """
+    df = pd.read_csv(d / "MP_energy_filtered.csv",
                      usecols=["formula_pretty", "total_magnetization_normalized_vol"])
-    ms = df["total_magnetization_normalized_vol"] * MU_B / (ANGSTROM ** 3)
+    ms = df["total_magnetization_normalized_vol"].abs() * MU_B / (ANGSTROM ** 3)
     return _frame(df["formula_pretty"], ms)
 
 
-SIM_LOADERS = [load_oqmd, load_bhandari_xii, load_mp_sim]
+SIM_LOADERS = [load_oqmd, load_bhandari_xii, load_energy_filtered]
 
 
 # ---------------------------------------------------------------------------
@@ -237,7 +250,7 @@ def main() -> None:
               f"garnets / hexaferrites).")
         print(f"  !! CAREFUL: the dataset MAY STILL CONTAIN UNKNOWN ferrimagnets — "
               f"composition cannot identify ferrimagnetism in general.")
-    print(f"  wrote 4 files to {out_dir}/")
+    print(f"  wrote 3 files to {out_dir}/")
 
 
 if __name__ == "__main__":
