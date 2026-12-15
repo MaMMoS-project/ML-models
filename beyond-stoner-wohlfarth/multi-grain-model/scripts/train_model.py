@@ -419,17 +419,19 @@ class MLPipeline:
         print("Pipeline execution completed.")
 
 
-def main():
+def main(argv=None):
     """Main entry point."""
     parser = argparse.ArgumentParser(description='Train and evaluate ML models.')
-    parser.add_argument('--config', type=str, default='config/ml_config_test.yaml',
-                        help='Path to the configuration file')
+    parser.add_argument(
+        '--config',
+        type=str,
+        default='config/ml_config_test.yaml',
+        help='Path to the configuration file'
+    )
     
-    args = parser.parse_args(args=[])
-    
+    args = parser.parse_args(args=argv)
     pipeline = MLPipeline(args.config)
     pipeline.run()
-
 
 if __name__ == "__main__":
     main()
