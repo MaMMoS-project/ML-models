@@ -425,7 +425,7 @@ def main():
     parser.add_argument('--config', type=str, default='config/ml_config_test.yaml',
                         help='Path to the configuration file')
     
-    args = parser.parse_args()
+    args = parser.parse_args(args=[])
     
     pipeline = MLPipeline(args.config)
     pipeline.run()
