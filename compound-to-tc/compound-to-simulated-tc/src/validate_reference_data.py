@@ -20,6 +20,13 @@ NOTE (simulated model): the reference values are EXPERIMENTAL Curie/Neel tempera
 while this model predicts a SIMULATED (DFT/spin-dynamics) Tc. Read the error column as
 bundling that simulation-vs-experiment offset with model error, not as pure model accuracy.
 
+Out-of-sample check (added 2026-12-02): every reference compound is compared, as a
+reduced formula, with the training data in ``preprocessed_data/Simulation_Tc_all.csv``;
+the result is the ``in_training`` column of the output table, and the summary reports the
+MAE separately for the compounds that are NOT in the training data. Since
+``src/process_tc_data.py`` removes the Curie-temperature reference compounds from the
+training data, all of them should be ``no``.
+
 Output:
     * a table printed to stdout: compound | reference | prediction +/- std
     * the same table written to results/validation_reference_predictions.csv (--out to change)
@@ -56,6 +63,24 @@ from src.predict_tc import (
 
 REF_CSV = PROJECT_ROOT / "data" / "validation_reference.csv"
 OUT_CSV = PROJECT_ROOT / "results" / "validation_reference_predictions.csv"
+TRAIN_CSV = PROJECT_ROOT / "preprocessed_data" / "Simulation_Tc_all.csv"
+
+
+def _training_compositions():
+    """Reduced formulas of the training data (empty set if the file is missing)."""
+    if not TRAIN_CSV.exists():
+        print(f"WARNING: {TRAIN_CSV} not found -- in_training cannot be checked", file=sys.stderr)
+        return set()
+    with open(TRAIN_CSV, newline="") as f:
+        return {row["composition"] for row in csv.DictReader(f)}
+
+
+def _reduced(formula):
+    from pymatgen.core import Composition
+    try:
+        return Composition(formula).reduced_formula
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _ensemble_predict(members, emb, re_feats):
@@ -116,9 +141,11 @@ def main() -> None:
 
     elem_features = _load_elem_features(EMB_FILE)
 
+    training = _training_compositions()
     results = []
     for entry in _read_reference(ref_path):
         formula = entry["formula"]
+        entry["in_training"] = (_reduced(formula) in training) if training else None
         try:
             is_re = contains_re(formula)
             emb = compound_embedding(formula, elem_features)
@@ -171,7 +198,8 @@ def _write_csv(out_path: Path, results) -> None:
     with open(out_path, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["compound", "dataset", "best_model", "n_ensemble", "magnetic_type",
-                    "is_curie_temperature", "reference_K", "prediction_K", "std_K", "error_K"])
+                    "is_curie_temperature", "reference_K", "prediction_K", "std_K", "error_K",
+                    "in_training"])
         for r in results:
             err = (r["pred"] - r["ref"]) if (r["pred"] is not None and r["ref"] is not None) else None
             w.writerow([
@@ -181,6 +209,7 @@ def _write_csv(out_path: Path, results) -> None:
                 "" if r["pred"] is None else round(r["pred"], 2),
                 "" if (r["std"] is None or r["std"] != r["std"]) else round(r["std"], 2),
                 "" if err is None else round(err, 2),
+                "" if r.get("in_training") is None else ("yes" if r["in_training"] else "no"),
             ])
     print(f"\nWrote {out_path}")
 
@@ -198,6 +227,14 @@ def _print_summary(results) -> None:
     abs_err = [abs(r["pred"] - r["ref"]) for r in fair]
     print(f"\nMAE over {len(fair)} true-Curie reference compounds: {np.mean(abs_err):.1f} K "
           f"(median |err| {np.median(abs_err):.1f} K)")
+    for label, sel in (("NOT in the training data (out-of-sample)", False),
+                       ("IN the training data", True)):
+        sub = [abs(r["pred"] - r["ref"]) for r in fair if r.get("in_training") is sel]
+        if sub:
+            print(f"  {label}: {len(sub)} compounds, MAE {np.mean(sub):.1f} K "
+                  f"(median |err| {np.median(sub):.1f} K)")
+        elif sel:
+            print(f"  {label}: none")
     print("(Antiferromagnets = Neel T and nonmagnetic entries excluded — the models "
           "predict a ferro/ferri Curie temperature only.)")
 

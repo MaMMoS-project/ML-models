@@ -145,38 +145,56 @@ class Evaluator:
         
         # Calculate per-variable metrics
         metrics['per_variable'] = {}
+        metrics['per_variable_table'] = []
         
-        for i, feature_name in enumerate(feature_names):
-            # Extract single variable data
-            y_train_var = y_train_orig[:, i].reshape(-1, 1) if y_train_orig.ndim > 1 else y_train_orig.reshape(-1, 1)
-            y_train_pred_var = y_train_pred_orig[:, i].reshape(-1, 1) if y_train_pred_orig.ndim > 1 else y_train_pred_orig.reshape(-1, 1)
-            y_test_var = y_test_orig[:, i].reshape(-1, 1) if y_test_orig.ndim > 1 else y_test_orig.reshape(-1, 1)
-            y_test_pred_var = y_test_pred_orig[:, i].reshape(-1, 1) if y_test_pred_orig.ndim > 1 else y_test_pred_orig.reshape(-1, 1)
+        # for i, feature_name in enumerate(feature_names):
+        #     # Extract single variable data
+        #     y_train_var = y_train_orig[:, i].reshape(-1, 1) if y_train_orig.ndim > 1 else y_train_orig.reshape(-1, 1)
+        #     y_train_pred_var = y_train_pred_orig[:, i].reshape(-1, 1) if y_train_pred_orig.ndim > 1 else y_train_pred_orig.reshape(-1, 1)
+        #     y_test_var = y_test_orig[:, i].reshape(-1, 1) if y_test_orig.ndim > 1 else y_test_orig.reshape(-1, 1)
+        #     y_test_pred_var = y_test_pred_orig[:, i].reshape(-1, 1) if y_test_pred_orig.ndim > 1 else y_test_pred_orig.reshape(-1, 1)
             
-            # Calculate metrics for this variable
-            var_metrics = {
-                'train': {
-                    'mse': mean_squared_error(y_train_var, y_train_pred_var),
-                    'mae': mean_absolute_error(y_train_var, y_train_pred_var),
-                    'r2': r2_score(y_train_var, y_train_pred_var),
-                    'mape': multioutput_mape(y_train_var, y_train_pred_var),
-                    'gini': gini_coefficient(y_train_var, y_train_pred_var),
-                },
-                'test': {
-                    'mse': mean_squared_error(y_test_var, y_test_pred_var),
-                    'mae': mean_absolute_error(y_test_var, y_test_pred_var),
-                    'r2': r2_score(y_test_var, y_test_pred_var),
-                    'mape': multioutput_mape(y_test_var, y_test_pred_var),
-                    'gini': gini_coefficient(y_test_var, y_test_pred_var),
-                }
-            }
+        #     # Calculate metrics for this variable
+        #     var_metrics = {
+        #         'train': {
+        #             'mse': mean_squared_error(y_train_var, y_train_pred_var),
+        #             'mae': mean_absolute_error(y_train_var, y_train_pred_var),
+        #             'r2': r2_score(y_train_var, y_train_pred_var),
+        #             'mape': multioutput_mape(y_train_var, y_train_pred_var),
+        #             'gini': gini_coefficient(y_train_var, y_train_pred_var),
+        #         },
+        #         'test': {
+        #             'mse': mean_squared_error(y_test_var, y_test_pred_var),
+        #             'mae': mean_absolute_error(y_test_var, y_test_pred_var),
+        #             'r2': r2_score(y_test_var, y_test_pred_var),
+        #             'mape': multioutput_mape(y_test_var, y_test_pred_var),
+        #             'gini': gini_coefficient(y_test_var, y_test_pred_var),
+        #         }
+        #     }
             
-            # Add adjusted R² scores for this variable
-            var_metrics['train']['adj_r2'] = adjusted_r_squared(var_metrics['train']['r2'], n_train, p_train)
-            var_metrics['test']['adj_r2'] = adjusted_r_squared(var_metrics['test']['r2'], n_test, p_test)
+        #     # Add adjusted R² scores for this variable
+        #     var_metrics['train']['adj_r2'] = adjusted_r_squared(var_metrics['train']['r2'], n_train, p_train)
+        #     var_metrics['test']['adj_r2'] = adjusted_r_squared(var_metrics['test']['r2'], n_test, p_test)
             
-            # Store metrics for this variable
-            metrics['per_variable'][feature_name] = var_metrics
+        #     # Store metrics for this variable, using the column label when available
+        #     var_key = str(feature_name) if feature_name is not None else f'output_{i}'
+        #     var_metrics['variable_name'] = var_key
+        #     var_metrics['column_index'] = i
+        #     metrics['per_variable'][var_key] = var_metrics
+
+        #     # Also store a flattened table that includes one row per variable/split pair
+        #     for split_name in ['train', 'test']:
+        #         metrics['per_variable_table'].append({
+        #             'variable_name': var_key,
+        #             'split': split_name,
+        #             'column_index': i,
+        #             'mse': var_metrics[split_name]['mse'],
+        #             'mae': var_metrics[split_name]['mae'],
+        #             'r2': var_metrics[split_name]['r2'],
+        #             'adj_r2': var_metrics[split_name]['adj_r2'],
+        #             'mape': var_metrics[split_name]['mape'],
+        #             'gini': var_metrics[split_name]['gini'],
+        #         })
         
         return metrics
     
@@ -191,6 +209,9 @@ class Evaluator:
         
         # Generate prediction plots with metrics
         if is_random_forest and errors is not None:
+            
+            # TODO: perform inverse transforms so plots appear in original physical space
+                        
             # For Random Forest models with jackknife errors, use the specialized plot
             fig = plot_predictions_jackknife(
                 y_train, y_train_pred,

@@ -63,9 +63,9 @@ graph TD
 ```
 
 Three datasets are trained independently (steps 3a–3c can run in any order or in parallel):
-- **RE-Free** — rare-earth-free compounds (5,857 rows — **curated**, see §1)
-- **RE** — rare-earth-containing compounds (8,800 rows)
-- **All** — combined dataset (14,657 rows)
+- **RE-Free** — rare-earth-free compounds (5,840 rows — **curated**, see §1; 5,857 before the validation hold-out)
+- **RE** — rare-earth-containing compounds (8,796 rows; 8,800 before the hold-out)
+- **All** — combined dataset (14,636 rows; 14,657 before the hold-out)
 
 > **Note:** `src/train_exp_tc.py` is still available as a convenience script that runs all
 > three datasets in sequence and is the shared library used by the individual scripts.
@@ -105,8 +105,16 @@ pip install torch --index-url https://download.pytorch.org/whl/cpu
 3. **Drop** invalid (non-numeric) Tc entries.  
 4. **Canonicalise & deduplicate**: reduce each formula to its pymatgen *reduced formula* (so H₂O/H₄O₂, CoFe₂O₄/Fe₂CoO₄ and other spelling / element-ordering / stoichiometric-multiple variants pool together; unparsable strings are dropped), then take the **median Tc** per reduced composition.  
 5. **Flag** compositions containing rare-earth elements.  
-6. **Split** data into RE-containing and RE-free subsets.  
-7. **Save** clean, structured datasets for analysis.
+6. **Hold out the validation compounds** (since 2026-12-02): every compound of
+   `data/validation_reference.csv` with a true Curie temperature (`is_curie_temperature = yes`)
+   is removed from the training data by reduced-formula match, so the external validation is
+   genuinely out-of-sample. In the current data this removes 21 compounds (4 RE, 17 RE-free;
+   RE 8,800 -> 8,796, RE-free 5,857 -> 5,840). They are listed in
+   `preprocessed_data/excluded_validation_compounds.csv`. The non-scored control entries
+   (antiferromagnets, non-magnets) are not removed. `--keep-validation` restores the old
+   behaviour.  
+7. **Split** data into RE-containing and RE-free subsets.  
+8. **Save** clean, structured datasets for analysis.
 
 
 Run:
@@ -128,7 +136,12 @@ preprocessed_data/Experimental_Tc_all.csv
 preprocessed_data/Experimental_Tc.csv            (adds a contains_re column)
 preprocessed_data/Experimental_Tc_RE.csv
 preprocessed_data/Experimental_Tc_RE-Free.csv
+preprocessed_data/excluded_validation_compounds.csv   (held-out validation compounds)
 ```
+
+> **Job order on the HPC:** only `run_1node-RE-free.sh` runs the preprocessing, embedding and
+> PCA steps; `run_1node-RE.sh` and `run_1node-ALL.sh` only train. After a change of the
+> training data, submit the RE-free job first, then RE and ALL, then `run_1node-predict.sh`.
 
 ## 2. Create compound embeddings
 
@@ -357,6 +370,21 @@ writes the same to `results/validation_reference_predictions.csv`, and reports a
 the model only predicts a Curie temperature. See `validation_idea.txt` for the rationale
 and how to read the results.
 
+Since 2026-12-02 the table also has an **`in_training`** column (reduced-formula comparison of
+each reference compound with `preprocessed_data/Experimental_Tc_all.csv`), and the summary
+reports the MAE separately for the compounds that are not in the training data. With the
+hold-out of step 1.6 all Curie-temperature reference compounds should be `no`.
+
+**Validation results (predict job 33207921, 2026-12-01, `table.csv`):** all 54 Curie-temperature
+reference compounds are out of sample (`in_training = no`). Over the 25 ferro/ferrimagnets
+with a measured reference the MAE is **93.9 K** (median 44.6 K; 16 of 25 within 50 K); the
+largest errors are under-predictions of high Curie temperatures (Fe2B −474 K, Co2MnSi
+−399 K, Co −375 K). The 29 RE-free "unknown"-type compounds have a *simulated* (mean-field)
+reference from UU, so they are not a like-for-like test of this experimental model
+(MAE 266.9 K). Over all 54: MAE 186.8 K (median 96.0 K). For comparison, the previous
+models (trained with 21 of the 25 compounds in the training data) gave a misleadingly small
+MAE of 43.9 K (median 15.3 K) on the 25.
+
 ---
 
 ## Results
@@ -365,109 +393,88 @@ Metrics are on held-out 20 % test splits, reported as the **ensemble mean ± std
 the N members (default N = 10) — not the single luckiest split. R² higher is better;
 MAE and RMSE in Kelvin lower is better.
 
-> **Current run:** all three datasets are from the latest run with **LightGBM** and
+> **Current run:** all three datasets are from the latest run (SLURM jobs 33206645 RE,
+> 33205010 RE-Free, 33206646 All; 2026-12-01, validation compounds held out of the training
+> data, step 1.6) with the two families enabled in the shipped
+> `training_config.yaml` — **LightGBM** and **Random Forest** — × 5 embeddings,
 > `re_features: true` (rare-earth physics features on), N = 10 members each.
+> The numbers below are taken from `results/<Dataset>_results_agg.csv` and
+> `results/exp_tc_best_by_dataset.csv`. Linear and MLP were not trained in this run
+> (disabled in the config).
 
 ### Best model per dataset (ensemble mean ± std)
 
-| Dataset | Model        | Embedding |                R² |    MAE (K) |   RMSE (K) |
-| ------- | ------------ | --------- | ----------------: | ---------: | ---------: |
-| RE      | **LightGBM** | raw_200D  | **0.930 ± 0.011** | **40.045** | **71.182** |
-| All     | **LightGBM** | raw_200D  | **0.859 ± 0.011** |  **58.06** | **101.62** |
-| RE-Free | **LightGBM** | raw_200D  | **0.741 ± 0.022** | **79.313** |  **134.1** |
+| Dataset | Model        | Embedding |                R² |  MAE (K) |  RMSE (K) |
+| ------- | ------------ | --------- | ----------------: | -------: | --------: |
+| RE | **LightGBM** | raw_200D | **0.930 ± 0.010** | **40.4** | **71.7** |
+| All | **LightGBM** | raw_200D | **0.857 ± 0.010** | **58.0** | **100.8** |
+| RE-Free | **LightGBM** | raw_200D | **0.734 ± 0.017** | **80.4** | **133.8** |
 
-LightGBM is now the best-performing model across **all three datasets**, although on RE-Free it is closely matched by Random Forest. RE compounds remain substantially more predictable, achieving an (R^2) of approximately **0.93**, compared with **0.86** for the combined dataset and **0.74** for RE-Free compounds. The **full 200-D embedding** provides the strongest overall performance for LightGBM on all three datasets, indicating that dimensionality reduction generally does not improve predictive accuracy for this model.
+LightGBM with the full 200-D embedding is the best model on **all three datasets**; on
+RE-Free and All it is closely followed by Random Forest (raw_200D, R² 0.734 and 0.854).
+RE compounds are substantially more predictable (R² ≈ **0.93**) than the combined dataset
+(≈ **0.86**) and RE-Free compounds (≈ **0.73**). PCA compression does not improve accuracy
+for either family; pca_8 is the weakest variant for each family on every dataset.
 
-### All — All models × embeddings (ensemble mean ± std, with RE features)
+### All — all models × embeddings (ensemble mean ± std, with RE features)
 
-Latest run: 4 families, `re_features: true`, N = 10 members. Sorted by R².
+Latest run: 2 families (LightGBM, Random Forest), `re_features: true`, N = 10 members. Sorted by R².
 
-| Embedding    | Model    |   R² (mean ± std) |   MAE (K) |   RMSE (K) |
-| ------------ | -------- | ----------------: | --------: | ---------: |
-| **raw_200D** | **LGBM** | **0.859 ± 0.011** | **58.06** | **101.62** |
-| raw_200D     | RF       |     0.856 ± 0.010 |     59.08 |     102.88 |
-| pca_32       | LGBM     |     0.855 ± 0.014 |     61.18 |     103.90 |
-| pca_64       | LGBM     |     0.855 ± 0.012 |     60.51 |     103.72 |
-| pca_32       | RF       |     0.854 ± 0.012 |     60.57 |     104.64 |
-| pca_16       | RF       |     0.852 ± 0.012 |     61.12 |     105.87 |
-| pca_64       | RF       |     0.846 ± 0.011 |     63.12 |     106.33 |
-| pca_16       | LGBM     |     0.842 ± 0.014 |     63.32 |     108.57 |
-| pca_8        | RF       |     0.836 ± 0.014 |     64.31 |     110.20 |
-| pca_8        | LGBM     |     0.830 ± 0.013 |     68.00 |     112.55 |
-| pca_64       | MLP      |     0.817 ± 0.011 |     71.16 |     116.10 |
-| pca_32       | MLP      |     0.817 ± 0.013 |     72.35 |     116.23 |
-| raw_200D     | MLP      |     0.813 ± 0.013 |     72.22 |     117.01 |
-| pca_16       | MLP      |     0.800 ± 0.014 |     78.13 |     122.22 |
-| pca_8        | MLP      |     0.772 ± 0.014 |     86.83 |     130.80 |
-| raw_200D     | Linear   |     0.490 ± 0.011 |    149.90 |     193.00 |
-| pca_32       | Linear   |     0.489 ± 0.012 |    150.00 |     193.70 |
-| pca_64       | Linear   |     0.488 ± 0.012 |    150.00 |     193.50 |
-| pca_16       | Linear   |     0.481 ± 0.012 |    151.90 |     195.80 |
-| pca_8        | Linear   |     0.456 ± 0.014 |    156.10 |     199.60 |
+| Embedding | Model |   R² (mean ± std) |      MAE (K) |      RMSE (K) |
+| --------- | ----- | ----------------: | -----------: | ------------: |
+| **raw_200D** | **LGBM** | **0.857 ± 0.010** | **58.0 ± 1.2** | **100.8 ± 3.5** |
+| raw_200D | RF | 0.854 ± 0.011 | 58.9 ± 1.4 | 101.6 ± 4.1 |
+| pca_64 | LGBM | 0.851 ± 0.010 | 61.1 ± 1.4 | 102.9 ± 3.7 |
+| pca_32 | RF | 0.849 ± 0.011 | 60.6 ± 1.6 | 103.5 ± 4.1 |
+| pca_16 | RF | 0.849 ± 0.011 | 60.5 ± 1.6 | 103.5 ± 4.1 |
+| pca_32 | LGBM | 0.849 ± 0.010 | 61.7 ± 1.5 | 103.6 ± 3.8 |
+| pca_16 | LGBM | 0.843 ± 0.011 | 63.4 ± 1.5 | 105.4 ± 4.0 |
+| pca_64 | RF | 0.841 ± 0.010 | 63.7 ± 1.6 | 106.3 ± 4.0 |
+| pca_8 | RF | 0.835 ± 0.011 | 64.4 ± 1.5 | 108.3 ± 3.8 |
+| pca_8 | LGBM | 0.825 ± 0.012 | 67.9 ± 1.5 | 111.3 ± 3.8 |
 
 ---
 
-### RE — All models × embeddings (ensemble mean ± std, with RE features)
+### RE — all models × embeddings (ensemble mean ± std, with RE features)
 
-Latest run: 4 families, `re_features: true`, N = 10 members. Sorted by R².
+Latest run: 2 families (LightGBM, Random Forest), `re_features: true`, N = 10 members. Sorted by R².
 
-| Embedding | Model  |   R² (mean ± std) |             MAE (K) |             RMSE (K) |
-| --------- | ------ | ----------------: | ------------------: | -------------------: |
-| raw_200D  | LGBM   | **0.930 ± 0.011** |  **40.045 ± 1.762** |   **71.182 ± 5.168** |
-| pca_32    | LGBM   | **0.930 ± 0.008** |  **41.183 ± 1.315** |   **72.345 ± 3.010** |
-| pca_64    | LGBM   | **0.928 ± 0.009** |  **41.068 ± 1.373** |   **71.571 ± 3.637** |
-| raw_200D  | RF     | **0.922 ± 0.011** |  **43.218 ± 1.741** |   **74.083 ± 5.033** |
-| pca_32    | RF     | **0.919 ± 0.010** |  **44.346 ± 1.522** |   **76.366 ± 4.103** |
-| pca_16    | RF     | **0.919 ± 0.010** |  **45.098 ± 1.351** |   **77.497 ± 4.006** |
-| pca_64    | RF     | **0.915 ± 0.009** |  **47.182 ± 1.526** |   **78.830 ± 3.987** |
-| pca_8     | RF     | **0.913 ± 0.010** |  **46.193 ± 1.424** |   **79.233 ± 3.659** |
-| pca_8     | LGBM   | **0.921 ± 0.009** |  **45.248 ± 1.784** |   **77.307 ± 4.311** |
-| pca_16    | LGBM   | **0.921 ± 0.011** |  **44.618 ± 1.208** |   **75.450 ± 4.211** |
-| pca_32    | MLP    | **0.908 ± 0.012** |  **51.263 ± 0.856** |   **81.138 ± 2.688** |
-| raw_200D  | MLP    | **0.906 ± 0.013** |  **51.497 ± 2.173** |   **82.323 ± 4.774** |
-| pca_16    | MLP    | **0.892 ± 0.012** |  **57.176 ± 1.191** |   **87.161 ± 3.626** |
-| pca_8     | MLP    | **0.865 ± 0.014** |  **67.030 ± 1.537** |   **99.061 ± 4.071** |
-| pca_64    | MLP    | **0.865 ± 0.071** |  **52.999 ± 2.184** |  **96.354 ± 19.260** |
-| raw_200D  | Linear | **0.578 ± 0.019** | **134.914 ± 2.495** |  **175.820 ± 3.678** |
-| pca_64    | Linear | **0.578 ± 0.019** | **135.186 ± 2.810** | **178.462 ± 11.214** |
-| pca_32    | Linear | **0.575 ± 0.018** | **135.643 ± 2.110** |  **176.574 ± 3.699** |
-| pca_16    | Linear | **0.565 ± 0.018** | **138.980 ± 2.292** |  **179.910 ± 5.092** |
-| pca_8     | Linear | **0.550 ± 0.017** | **141.527 ± 2.728** |  **183.396 ± 3.504** |
+| Embedding | Model |   R² (mean ± std) |      MAE (K) |      RMSE (K) |
+| --------- | ----- | ----------------: | -----------: | ------------: |
+| **raw_200D** | **LGBM** | **0.930 ± 0.010** | **40.4 ± 1.8** | **71.7 ± 5.2** |
+| pca_64 | LGBM | 0.928 ± 0.009 | 42.2 ± 1.5 | 72.8 ± 4.7 |
+| pca_32 | LGBM | 0.927 ± 0.009 | 42.7 ± 1.4 | 73.1 ± 4.7 |
+| raw_200D | RF | 0.926 ± 0.010 | 43.4 ± 1.9 | 73.9 ± 5.3 |
+| pca_16 | LGBM | 0.922 ± 0.009 | 45.1 ± 1.5 | 75.7 ± 4.5 |
+| pca_32 | RF | 0.921 ± 0.009 | 45.5 ± 1.6 | 76.0 ± 4.9 |
+| pca_16 | RF | 0.920 ± 0.009 | 45.3 ± 1.6 | 76.7 ± 4.5 |
+| pca_64 | RF | 0.916 ± 0.009 | 48.9 ± 1.7 | 78.6 ± 4.6 |
+| pca_8 | LGBM | 0.916 ± 0.010 | 47.4 ± 1.6 | 78.6 ± 5.0 |
+| pca_8 | RF | 0.914 ± 0.009 | 47.0 ± 1.5 | 79.3 ± 4.5 |
 
-LightGBM tops the RE leaderboard; tree models (LightGBM, RF) dominate, MLP follows, and
-Linear is well behind.
+LightGBM beats Random Forest for every embedding variant on RE (by 0.001–0.012 in R²).
 
 ---
 
+### RE-Free — all models × embeddings (ensemble mean ± std, with RE features)
 
-### RE-Free — All models × embeddings (ensemble mean ± std, with RE features)
+Latest run: 2 families (LightGBM, Random Forest), `re_features: true`, N = 10 members. Sorted by R². (RE features are all-zero for RE-free compounds.)
 
-Latest run: 4 families, `re_features: true`, N = 10 members. Sorted by R². (RE features
-are all-zero for RE-free compounds, so they leave LightGBM/Linear unchanged and only
-perturb RF/MLP within noise.)
+| Embedding | Model |   R² (mean ± std) |      MAE (K) |      RMSE (K) |
+| --------- | ----- | ----------------: | -----------: | ------------: |
+| **raw_200D** | **LGBM** | **0.734 ± 0.017** | **80.4 ± 3.1** | **133.8 ± 5.0** |
+| raw_200D | RF | 0.734 ± 0.019 | 81.0 ± 3.5 | 133.8 ± 5.5 |
+| pca_32 | LGBM | 0.732 ± 0.017 | 82.8 ± 3.0 | 134.6 ± 4.7 |
+| pca_64 | LGBM | 0.729 ± 0.020 | 82.5 ± 3.3 | 135.1 ± 5.1 |
+| pca_32 | RF | 0.729 ± 0.016 | 83.1 ± 3.8 | 135.2 ± 5.1 |
+| pca_16 | RF | 0.724 ± 0.015 | 83.9 ± 3.5 | 136.4 ± 4.8 |
+| pca_64 | RF | 0.717 ± 0.018 | 85.6 ± 3.6 | 138.2 ± 5.0 |
+| pca_16 | LGBM | 0.715 ± 0.017 | 87.9 ± 3.6 | 138.6 ± 5.2 |
+| pca_8 | RF | 0.693 ± 0.013 | 89.9 ± 2.8 | 143.8 ± 4.3 |
+| pca_8 | LGBM | 0.680 ± 0.015 | 92.7 ± 2.1 | 146.9 ± 3.4 |
 
-| Embedding | Model      |   R² (mean ± std) |          MAE (K) |        RMSE (K) |
-| --------- | ---------- | ----------------: | ---------------: | --------------: |
-| raw_200D  | **LGBM**   | **0.741 ± 0.022** | **79.313 ± 3.1** | **134.1 ± 4.6** |
-| raw_200D  | **RF**     | **0.738 ± 0.022** |     81.154 ± 3.8 |     134.0 ± 5.8 |
-| pca_32    | **LGBM**   | **0.736 ± 0.024** |       83.7 ± 2.6 |     137.1 ± 3.0 |
-| pca_64    | **LGBM**   | **0.731 ± 0.023** |       83.9 ± 2.6 |     138.2 ± 4.7 |
-| pca_32    | **RF**     | **0.728 ± 0.023** |       83.8 ± 2.8 |     137.6 ± 3.7 |
-| pca_16    | **LGBM**   | **0.722 ± 0.024** |       86.5 ± 2.9 |     137.9 ± 3.2 |
-| pca_16    | **RF**     | **0.724 ± 0.022** |       84.5 ± 3.0 |     138.2 ± 3.9 |
-| pca_64    | **RF**     | **0.718 ± 0.019** |       85.0 ± 2.6 |     139.5 ± 3.0 |
-| pca_8     | **LGBM**   | **0.680 ± 0.030** |       92.9 ± 3.7 |     146.0 ± 6.2 |
-| raw_200D  | **MLP**    | **0.630 ± 0.032** |      109.2 ± 4.4 |     157.6 ± 5.8 |
-| pca_16    | **MLP**    | **0.605 ± 0.021** |      114.5 ± 2.4 |     164.0 ± 4.3 |
-| pca_64    | **MLP**    | **0.539 ± 0.158** |     117.9 ± 11.4 |    171.9 ± 22.5 |
-| pca_8     | **MLP**    | **0.515 ± 0.023** |      130.4 ± 4.0 |     182.5 ± 4.5 |
-| raw_200D  | **Linear** | **0.388 ± 0.018** |      157.2 ± 2.1 |     205.8 ± 1.9 |
-| pca_64    | **Linear** | **0.387 ± 0.018** |      157.0 ± 2.4 |     206.0 ± 3.1 |
-| pca_32    | **Linear** | **0.381 ± 0.018** |      158.6 ± 2.5 |     206.6 ± 3.1 |
-| pca_16    | **Linear** | **0.370 ± 0.020** |      160.6 ± 2.5 |     209.3 ± 2.8 |
-| pca_8     | **Linear** | **0.334 ± 0.018** |      166.3 ± 2.8 |     215.0 ± 3.5 |
-
-
-On the RE-Free dataset, LightGBM and Random Forest achieve the strongest performance, with comparable R² values of approximately 0.74. Overall, RE-Free is a more challenging prediction task than RE, resulting in consistently lower performance across all evaluated models.
+On the RE-Free dataset, LightGBM and Random Forest perform almost equally (R² ≈ 0.73 for
+raw_200D). RE-Free remains the harder prediction task, with consistently lower R² and
+larger errors than RE.
 
 ---
