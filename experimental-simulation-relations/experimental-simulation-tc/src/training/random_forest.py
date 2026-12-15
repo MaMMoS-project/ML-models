@@ -136,7 +136,7 @@ class RandomForestTrainer:
                 f.write(f"CV RMSE: {cv['RMSE']:.2f} +/- {cv['RMSE_std']:.2f}\n")
                 f.write(f"CV MAE: {cv['MAE']:.2f} +/- {cv['MAE_std']:.2f}\n")
 
-        # --- ONNX export (only the deployable raw_200D embedding variant) ---
+        # --- ONNX export (no-embedding + raw_200D embedding variants; see onnx_export.py) ---
         try:
             from onnx_export import maybe_export_onnx
             maybe_export_onnx(
@@ -185,19 +185,41 @@ class RandomForestTrainer:
         # RandomizedSearchCV(n_iter=100) on the full dataset. n_candidates=50 fixes
         # the default 'exhaust' behaviour, which on small datasets evaluates only a
         # handful of combinations.
-        search = HalvingRandomSearchCV(
-            rf,
-            param_distributions,
-            n_candidates=50,
-            factor=3,
-            resource='n_samples',
-            min_resources=100,
-            cv=5,
-            scoring='r2',
-            n_jobs=_N_JOBS,
-            random_state=42,
-            verbose=1
-        )
+        # Small-sample fallback: HalvingRandomSearchCV raises
+        # "min_resources_=100 is greater than max_resources_=N" when the training set has fewer
+        # than min_resources samples (job 31932461: RE-Free-Pairs with embedding, 91 pairs ->
+        # 72 training samples, RF lost for all five embedding variants). Halving brings no
+        # saving on such tiny sets anyway, so use a plain RandomizedSearchCV over the same
+        # distributions with the same number of candidates. Sets with >= min_resources samples
+        # take the unchanged halving path, so their results stay reproducible.
+        min_resources = 100
+        if len(X_train) < min_resources:
+            print(f"  RF: only {len(X_train)} training samples (< {min_resources}) -> "
+                  f"RandomizedSearchCV(n_iter=50) instead of HalvingRandomSearchCV")
+            search = RandomizedSearchCV(
+                rf,
+                param_distributions,
+                n_iter=50,
+                cv=5,
+                scoring='r2',
+                n_jobs=_N_JOBS,
+                random_state=42,
+                verbose=1
+            )
+        else:
+            search = HalvingRandomSearchCV(
+                rf,
+                param_distributions,
+                n_candidates=50,
+                factor=3,
+                resource='n_samples',
+                min_resources=min_resources,
+                cv=5,
+                scoring='r2',
+                n_jobs=_N_JOBS,
+                random_state=42,
+                verbose=1
+            )
 
         search.fit(X_train, y_train)
 

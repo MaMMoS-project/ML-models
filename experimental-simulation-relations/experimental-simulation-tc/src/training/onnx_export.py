@@ -10,16 +10,18 @@ therefore accepts that full input vector and returns the model's raw output; the
 predict script (src/predict_tc.py) adds Tc_sim back when the file is a `_delta` model.
 
 IMPORTANT — WHICH VARIANTS ARE EXPORTED:
-  * ONLY the RAW-200D embedding variant is exported to ONNX.
+  * The NO-EMBEDDING variant (input [RE-features(7)? | Tc_sim(1)], composition only enters via
+    the RE features) IS exported, with the marker `_noemb` in the file name. These are the
+    DEPLOYED correction models (the best no-embedding "Pairs" model per split, see README
+    "Model Performance Comparison"); they need only the formula (for the RE features) and Tc_sim.
+  * The RAW-200D embedding variant is exported as well (no marker in the file name), input
+    [embedding(200) | RE-features(7)? | Tc_sim(1)].
   * The PCA-compressed embedding variants (pca_8 / pca_16 / pca_32 / pca_64) are NOT exported
     to ONNX -- no .onnx file is written for them. Reason: the PCA is fitted OFFLINE
     (compress_embedding_PCA.py) and its fitted object is NOT persisted, so a PCA model could not
     be reconstructed / served from the raw 200-D composition embedding at prediction time.
-  * The no-embedding variants (Tc_sim only, composition ignored) are also NOT exported.
-So raw_200D is the only variant a formula-based predict script can actually serve. (Training of
-the PCA / no-embedding variants is unaffected -- they are still trained and scored, just not
-written to ONNX.)
-
+(Training of every variant is unaffected -- the PCA variants are still trained and scored, just
+not written to ONNX.)
 Model families exported: Linear, RandomForest, LightGBM, MLP. Symbolic Regression is
 NOT ONNX-exportable (it is a symbolic expression, not a tensor graph) and is skipped.
 
@@ -144,22 +146,21 @@ def maybe_export_onnx(*, family: str, model, scaler, input_dim: int,
                       dataset_name: str, use_embedding: bool,
                       embedding_type: Optional[str], loader,
                       aug_label: Optional[str], output_dir) -> Optional[Path]:
-    """Export one model to ONNX iff it is the deployable raw-200D embedding variant.
+    """Export one model to ONNX iff it is a servable variant: no-embedding or raw-200D embedding.
 
-    Gating: only ``use_embedding and embedding_type is None`` (raw 200-D) is exported;
-    PCA and no-embedding variants are skipped (see module docstring). Symbolic
-    Regression must not reach here.
+    Gating: the no-embedding variant (``not use_embedding``) and the raw-200D embedding variant
+    (``use_embedding and embedding_type is None``) are exported; PCA variants are skipped (see
+    module docstring). Symbolic Regression must not reach here.
 
-    File name:  <dataset>[_<aug>]_<family>[_refeats][_delta].onnx  under results/onnx_models/
-    The `_delta` marker tells predict_tc to add Tc_sim back to the model output.
+    File name:  <dataset>[_<aug>]_<family>[_noemb][_refeats][_delta].onnx  under results/onnx_models/
+    `_noemb` = no-embedding model (input [RE-features? | Tc_sim]); the `_delta` marker tells
+    predict_tc to add Tc_sim back to the model output.
     Returns the written path, or None if skipped.
     """
-    if not (use_embedding and embedding_type is None):
-        # NOT EXPORTED TO ONNX: this branch is taken for the PCA-compressed embedding variants
-        # (embedding_type is set, e.g. 'pca_8'/'pca_16'/'pca_32'/'pca_64') and for the
-        # no-embedding variant. Only the raw-200D variant (use_embedding=True and
-        # embedding_type is None) is exportable/servable -- see the module docstring. Returning
-        # None here means NO .onnx file is written for this variant; training is unaffected.
+    if use_embedding and embedding_type is not None:
+        # NOT EXPORTED TO ONNX: PCA-compressed embedding variants (embedding_type set, e.g.
+        # 'pca_8'/'pca_16'/'pca_32'/'pca_64') cannot be served from a formula because the
+        # offline PCA is not persisted -- see the module docstring. Training is unaffected.
         return None
     if family == "lgbm" and not _LGBM_ONNX:
         print("    ONNX export skipped (LightGBM needs onnxmltools)")
@@ -172,6 +173,8 @@ def maybe_export_onnx(*, family: str, model, scaler, input_dim: int,
     if aug_label:
         parts.append(str(aug_label))
     parts.append(family)
+    if not use_embedding:
+        parts.append("noemb")
     if refeats:
         parts.append("refeats")
     if delta:

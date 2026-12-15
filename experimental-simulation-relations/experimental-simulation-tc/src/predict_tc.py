@@ -1,25 +1,35 @@
 """Predict the (corrected) experimental Curie temperature from a compound + its Tc_sim.
 
 This is the sim->exp CORRECTION model: unlike a direct compound->Tc predictor, each ONNX
-here takes the input vector
+here takes one of two input vectors
 
-    X = [ matscholar200 compound embedding (200) | RE physics features (7)? | Tc_sim (1) ]
+    no-embedding models (`_noemb` in the file name; the DEPLOYED models):
+        X = [ RE physics features (7)? | Tc_sim (1) ]
+    raw-200D embedding models (no marker):
+        X = [ matscholar200 compound embedding (200) | RE physics features (7)? | Tc_sim (1) ]
 
 so you MUST supply BOTH the chemical formula AND its simulated Curie temperature Tc_sim.
 The ONNX returns either Tc_exp directly, or the correction (Tc_exp - Tc_sim) for models whose
 file name ends in `_delta` (trained with delta_learning); this script adds Tc_sim back in that
 case. Whether the 7 RE features are needed is read from the file name (`_refeats`).
 
-Only raw-200D embedding models are exported (see src/training/onnx_export.py), so every ONNX
-here is servable directly from a formula.
+Only the no-embedding and the raw-200D embedding models are exported (see
+src/training/onnx_export.py), so every ONNX here is servable directly from a formula. If the
+formula cannot be embedded (e.g. doping notation), the embedding models report an error while
+the no-embedding models still run.
 
 Usage:
     python -m src.predict_tc --compound Nd2Fe14B --tc-sim 550
     python -m src.predict_tc --compound Fe3Pt --tc-sim 420 \
         --model results/onnx_models/RE-Free-Augm_combined_augmented_lgbm.onnx
 
+    python -m src.predict_tc --compound Nd2Fe14B --tc-sim 550 --deployed
+
 With no --model, all RE / RE-free models matching the compound's chemistry are run and
 tabulated (RE compounds -> RE-* models, else -> RE-Free-* models; All-* models always apply).
+With --deployed, only the deployed models are run: for each matching Pairs split the
+no-embedding model of the best family in results/original_comparison/original_best_by_dataset.csv
+(written by the same training run).
 """
 from __future__ import annotations
 
@@ -35,6 +45,9 @@ from pymatgen.core import Composition
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 EMB_FILE = PROJECT_ROOT / "data" / "embeddings" / "element" / "matscholar200.json"
 ONNX_DIR = PROJECT_ROOT / "results" / "onnx_models"
+BEST_CSV = PROJECT_ROOT / "results" / "original_comparison" / "original_best_by_dataset.csv"
+# Model_Family in the comparison CSVs -> family token in the ONNX file names
+_FAMILY_TOKEN = {"Linear": "linear", "RandomForest": "rf", "LightGBM": "lgbm", "MLP": "mlp"}
 
 # Import the SAME RE-feature module the trainer used, so a _refeats model gets an
 # identical 7-D feature block in the identical order.
@@ -117,13 +130,40 @@ def discover_models(onnx_dir: Path, is_re: bool) -> "list[Path]":
     return out
 
 
-def predict_one(onnx_path: Path, emb: np.ndarray, tc_sim: float) -> float:
+def deployed_models(onnx_dir: Path, is_re: bool) -> "list[Path]":
+    """The deployed no-embedding Pairs model per matching split (best family of the run)."""
+    import csv
+    if not BEST_CSV.exists():
+        raise SystemExit(f"--deployed needs {BEST_CSV} (written by training_original).")
+    with open(BEST_CSV) as f:
+        best = {r["Dataset"]: r["Model_Family"] for r in csv.DictReader(f)}
+    splits = ["All-Pairs", "RE-Pairs" if is_re else "RE-Free-Pairs"]
+    out = []
+    for ds in splits:
+        fam = _FAMILY_TOKEN.get(best.get(ds, ""))
+        if fam is None:
+            print(f"  (no exportable deployed model for {ds}: best family {best.get(ds)!r})")
+            continue
+        hits = sorted(onnx_dir.glob(f"{ds}_{fam}_noemb*.onnx"))
+        if not hits:
+            raise SystemExit(f"Deployed model for {ds} ({fam}, no embedding) not found in "
+                             f"{onnx_dir}; re-run the training pipeline.")
+        out.extend(hits)
+    return out
+
+
+def predict_one(onnx_path: Path, emb: "np.ndarray | None", tc_sim: float) -> float:
     """Run one ONNX model and return the reconstructed Tc_exp [K]."""
     name = onnx_path.name
+    needs_emb = "_noemb" not in name
     needs_refeats = "_refeats" in name
     is_delta = "_delta" in name
 
-    parts = [emb]
+    parts = []
+    if needs_emb:
+        if emb is None:
+            raise ValueError(f"embedding not available for this formula ({_emb_error})")
+        parts.append(emb)
     if needs_refeats:
         parts.append(_current_re_feats)   # set by predict() before the loop
     parts.append(np.array([tc_sim], dtype=np.float64))
@@ -139,18 +179,24 @@ def predict_one(onnx_path: Path, emb: np.ndarray, tc_sim: float) -> float:
 
 
 _current_re_feats = None  # module-level scratch for the RE feature block of the query
+_emb_error = None         # why the embedding could not be built (if it could not)
 
 
 # ---------------------------------------------------------------------------
-def predict(compound: str, tc_sim: float, model: "Path | None") -> "list[tuple]":
-    global _current_re_feats
-    elem = load_elem_features(EMB_FILE)
-    emb = compound_embedding(compound, elem)
+def predict(compound: str, tc_sim: float, model: "Path | None",
+            deployed: bool = False) -> "list[tuple]":
+    global _current_re_feats, _emb_error
+    try:
+        emb = compound_embedding(compound, load_elem_features(EMB_FILE))
+    except Exception as e:      # only the embedding models need it
+        emb, _emb_error = None, f"{type(e).__name__}: {e}"
     _current_re_feats = re_feature_vector(compound)
     is_re = contains_re(compound)
 
     if model is not None:
         models = [model]
+    elif deployed:
+        models = deployed_models(ONNX_DIR, is_re)
     else:
         if not ONNX_DIR.exists():
             raise SystemExit(f"No ONNX dir at {ONNX_DIR}. Run the training pipeline first.")
@@ -177,9 +223,11 @@ def main() -> None:
                     help="Simulated Curie temperature Tc_sim [K] for this compound (required).")
     ap.add_argument("--model", default=None, type=Path,
                     help="Path to a single .onnx model. Omit to run all chemistry-matching models.")
+    ap.add_argument("--deployed", action="store_true",
+                    help="Run only the deployed models (best no-embedding Pairs model per split).")
     args = ap.parse_args()
 
-    rows, is_re = predict(args.compound, args.tc_sim, args.model)
+    rows, is_re = predict(args.compound, args.tc_sim, args.model, args.deployed)
 
     print(f"\nCompound : {args.compound}   ({'RE' if is_re else 'RE-free'})")
     print(f"Tc_sim   : {args.tc_sim:.1f} K   ->  predicted Tc_exp:")

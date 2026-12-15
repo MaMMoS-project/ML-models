@@ -153,7 +153,7 @@ class LinearModelsTrainer:
                 results[model_type].update({'R2_std': cv['R2_std'], 'RMSE_std': cv['RMSE_std'],
                                             'MAE_std': cv['MAE_std'], 'cv_folds': cv_folds})
 
-        # --- ONNX export: best linear submodel, deployable raw_200D variant only ---
+        # --- ONNX export: best linear submodel (no-embedding + raw_200D variants; see onnx_export.py) ---
         try:
             from onnx_export import maybe_export_onnx
             if results:

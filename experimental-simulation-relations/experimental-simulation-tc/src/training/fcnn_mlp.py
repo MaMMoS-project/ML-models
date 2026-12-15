@@ -221,7 +221,7 @@ class FCNNTrainer:
         print(f"  RMSE = {test_metrics['RMSE']:.2f} K")
         print(f"  MAE = {test_metrics['MAE']:.2f} K")
 
-        # --- ONNX export (only the deployable raw_200D embedding variant) ---
+        # --- ONNX export (no-embedding + raw_200D embedding variants; see onnx_export.py) ---
         try:
             from onnx_export import maybe_export_onnx
             maybe_export_onnx(

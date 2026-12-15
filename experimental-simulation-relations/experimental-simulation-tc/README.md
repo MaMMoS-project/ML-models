@@ -4,7 +4,7 @@ python3
 This codebase implements various machine learning models to predict experimental Curie temperatures from simulated values. Additionally, chemical property information is incorporated via an embedding representation. 
 
 ## Current version of model
-v0.3 — curated re-build (November 2026); deployed models are the non-augmented delta-learning models (see *Model Performance Comparison*). Previous: v0.2.
+v0.3 — curated re-build (November 2026, re-run on 2026-12-15 as SLURM job 34068382 with ONNX export of the deployed no-embedding models and the Random Forest small-sample fix); deployed models are the non-augmented delta-learning models (see *Model Performance Comparison*). Previous: v0.2.
 
 
 ## 0. Installation
@@ -58,6 +58,31 @@ On the cluster, the SLURM scripts run the whole chain (stages 0–4) in one job:
 Both start from `build_merged_tc` and use `set -e`, so a failing stage aborts the job instead of
 silently training on stale intermediates. Model selection and the `delta_learning` / `re_features`
 / `cv` options are read from the config file (§4.0) — no CLI flags needed.
+
+### Cleaning up before a fresh run — `clean.sh`
+
+Old artifacts of earlier runs are not overwritten when a later run produces fewer or differently
+named files (e.g. stale per-model files, PySR run directories, ONNX models), so start a fresh run
+from a clean tree:
+
+```
+./clean.sh -n        # dry run: list what would be removed, delete nothing
+./clean.sh           # list, then ask for confirmation
+./clean.sh -y        # delete without asking
+```
+
+**Deletes** everything the pipeline regenerates: `data/merged_curie_temp.csv`,
+`data/merged_curie_temp_RE.csv`, `data/merged_curie_temp_RE-free.csv` (stage 0), the contents of
+`outputs/`, `results/` (incl. `results/onnx_models/`) and `figures/` (deliverable figures 1, 3, 4),
+and `logs/*.txt`.
+
+**Preserves** the SLURM output (`RE*.out.*` / `RE*.err.*`), `data/raw/`, `data/curated/`,
+`data/embeddings/`, `data/*_with_srcs_references.csv` (written by
+`src.build_merged_tc_with_srcs_references`, not part of the SLURM pipeline), data backups, the
+README files, `src/`, scripts, configs and `demonstrator_notebook/`.
+
+After the new run, regenerate the deliverable figures with `python3 plot_figure1_delta_tc_hist.py`
+and `python3 make_figures_3_4_best_model_parity.py`.
 
 # Data Processing
 
@@ -482,30 +507,44 @@ OUTPUT:
 
 ### 5.1 ONNX export (automatic during training)
 
-While the embedding training scripts (`training_original_emb.py`, `training_augmented_emb.py`)
-run, each trained **raw-200D** model is exported to ONNX under `results/onnx_models/`. This
-happens automatically — no extra step — and never breaks training (export failures are caught
-and reported).
+While the training scripts run, each trained model of a **servable** variant is exported to ONNX
+under `results/onnx_models/`. This happens automatically — no extra step — and never breaks
+training (export failures are caught and reported).
 
 - **Families exported:** Linear, Random Forest, LightGBM, MLP. **Symbolic Regression is not
   exported** (a symbolic expression is not a tensor graph).
-- **Only the raw-200D variant is exported.** The PCA variants use an *offline* PCA
-  (`compress_embedding_PCA.py`) whose fitted object is not persisted, and the no-embedding
-  models ignore the composition — neither can be served from a formula. Raw-200D is the only
-  servable variant.
+- **No-embedding variant (the deployed models)** — written by `training_original.py` /
+  `training_augmented.py`, marker `_noemb`, input `X = [RE-features(7)? | Tc_sim(1)]`. These are
+  the models of the *Model Performance Comparison*; the deployed one per split is the best family
+  in `results/original_comparison/original_best_by_dataset.csv` (`predict_tc --deployed`, §5.2).
+  *(Added 2026-12-15; first produced by job 34068382: 12 Pairs + 36 augmented `_noemb` files.)*
+- **Raw-200D embedding variant** — written by `training_original_emb.py` /
+  `training_augmented_emb.py`, no marker, input `X = [embedding(200) | RE-features(7)? | Tc_sim(1)]`.
+  These are **not** the deployed models and are trained only on the embeddable pairs (All 678,
+  RE 587, RE-Free 91).
+- **PCA variants are not exported:** they use an *offline* PCA (`compress_embedding_PCA.py`)
+  whose fitted object is not persisted, so they cannot be served from a formula.
+- **Random Forest on small sets:** with fewer than 100 training samples (RE-Free-Pairs with
+  embedding: 72) the RF uses `RandomizedSearchCV` (same distributions, 50 candidates) instead of
+  the successive-halving search, which needs at least 100 samples and crashed in the November run
+  (job 31932461). Larger sets keep the unchanged halving search. Since job 34068382
+  `RE-Free-Pairs_rf_refeats_delta.onnx` is therefore exported as well (96 ONNX files in total).
+- **The exported model is the single-split model** (fitted on the 80 % training split after
+  hyperparameter tuning); the reported R² are 5-fold CV means of the same configuration.
 - **Requires** `skl2onnx`, `onnxmltools` (for LightGBM) and `onnxruntime` in the environment;
   if absent, export is skipped with a message and training still completes.
-- **Each ONNX encodes the full input** `X = [embedding(200) | RE-features(7)? | Tc_sim(1)]`,
-  with any `StandardScaler` (Linear/MLP) bundled in. File names:
+- **Each ONNX encodes its full input** with any `StandardScaler` (Linear/MLP) bundled in.
+  File names:
 
   ```
-  <Dataset>[_<augvariant>]_<family>[_refeats][_delta].onnx
-  e.g.  RE-Augm_combined_augmented_lgbm.onnx
-        RE-Free-Pairs_rf_refeats_delta.onnx
+  <Dataset>[_<augvariant>]_<family>[_noemb][_refeats][_delta].onnx
+  e.g.  All-Pairs_rf_noemb_refeats_delta.onnx      (deployed All model, no embedding)
+        RE-Free-Pairs_lgbm_refeats_delta.onnx      (raw-200D embedding model)
+        RE-Augm_combined_augmented_lgbm.onnx
   ```
-  `_refeats` = trained with `re_features:true` (input is 207+1 D); `_delta` = trained with
-  `delta_learning:true` (the model outputs the correction `Tc_exp - Tc_sim`, so the predictor
-  adds `Tc_sim` back).
+  `_noemb` = no-embedding model (input 7+1 D with `_refeats`, else 1 D); `_refeats` = trained with
+  `re_features:true`; `_delta` = trained with `delta_learning:true` (the model outputs the
+  correction `Tc_exp - Tc_sim`, so the predictor adds `Tc_sim` back).
 
 ### 5.2 Prediction — `src/predict_tc.py`
 
@@ -518,12 +557,15 @@ way to correct a simulated value you don't provide.
 **Run:**
 
 ```
+# Run only the deployed models (best no-embedding Pairs model per matching split):
+python -m src.predict_tc --compound Nd2Fe14B --tc-sim 550 --deployed
+
 # Run every model matching the compound's chemistry and tabulate the results:
 python -m src.predict_tc --compound Nd2Fe14B --tc-sim 550
 
 # Or run one specific model:
 python -m src.predict_tc --compound Fe3Pt --tc-sim 420 \
-    --model results/onnx_models/RE-Free-Augm_combined_augmented_lgbm.onnx
+    --model results/onnx_models/RE-Free-Pairs_lgbm_noemb_refeats_delta.onnx
 ```
 
 **Arguments:**
@@ -533,29 +575,32 @@ python -m src.predict_tc --compound Fe3Pt --tc-sim 420 \
 | `--compound` | yes | Chemical formula, e.g. `Nd2Fe14B`. |
 | `--tc-sim`   | yes | Simulated Curie temperature `Tc_sim` [K] for this compound (the model input). |
 | `--model`    | no  | Path to a single `.onnx` model. Omit to run **all** chemistry-matching models. |
+| `--deployed` | no  | Run only the deployed models: for `All-Pairs` and the matching `RE-Pairs`/`RE-Free-Pairs` split, the `_noemb` model of the best family in `results/original_comparison/original_best_by_dataset.csv`. |
 
-**How it works:** it computes the 200-D matscholar200 embedding, appends the 7 RE features **iff**
-the model file is `_refeats`, appends `Tc_sim` **last**, runs the ONNX, and — for `_delta` models —
-adds `Tc_sim` back to turn the predicted correction into `Tc_exp`. With no `--model`, it routes by
+**How it works:** for embedding models it computes the 200-D matscholar200 embedding (skipped for
+`_noemb` models), appends the 7 RE features **iff** the model file is `_refeats`, appends `Tc_sim`
+**last**, runs the ONNX, and — for `_delta` models — adds `Tc_sim` back to turn the predicted
+correction into `Tc_exp`. If the formula cannot be embedded (e.g. doping notation such as
+`(Ba,F)2Mn2Se2O`), the embedding models report an error while the `_noemb` models still run. With no `--model`, it routes by
 chemistry: **RE** compounds → `RE-*` models, **RE-free** → `RE-Free-*`; `All-*` models always apply.
 
 **NEEDS:**
 - `data/embeddings/element/matscholar200.json` (element embeddings)
 - `src/re_features.py` (the same RE-feature module the trainer used)
-- `results/onnx_models/*.onnx` (produced by the embedding training scripts, §5.1)
+- `results/onnx_models/*.onnx` (produced by the training scripts, §5.1)
+- `results/original_comparison/original_best_by_dataset.csv` (for `--deployed`)
 - `onnxruntime` + `pymatgen` installed (see §0)
 
-**OUTPUT:** a table on stdout, one row per model, e.g.:
+**OUTPUT:** a table on stdout, one row per model, e.g. (`--deployed`, models of job 34068382):
 
 ```
 Compound : Nd2Fe14B   (RE)
 Tc_sim   : 550.0 K   ->  predicted Tc_exp:
 ------------------------------------------------------------------------
-model (onnx)                                              Tc_exp [K]
+model (onnx)                                               Tc_exp [K]
 ------------------------------------------------------------------------
-RE-Augm_combined_augmented_lgbm.onnx                          585.3
-RE-Augm_combined_augmented_rf.onnx                            578.1
-All-Augm_combined_augmented_lgbm.onnx                         590.7
+All-Pairs_rf_noemb_refeats_delta.onnx                           532.7
+RE-Pairs_linear_noemb_refeats_delta.onnx                        525.0
 ------------------------------------------------------------------------
 ```
 
@@ -563,8 +608,10 @@ All-Augm_combined_augmented_lgbm.onnx                         590.7
 
 **Best (deployed) model per dataset** — curated re-build (November 2026), delta-learning
 experiment (`training_config.delta.yaml`: `delta_learning:true`, `re_features:true`, `cv:5`),
-all five families (Linear, Random Forest, LightGBM, MLP, symbolic regression/PySR; SLURM job
-31932461). R², RMSE and MAE are **5-fold
+all five families (Linear, Random Forest, LightGBM, MLP, symbolic regression/PySR). Numbers are
+from the re-run of 2026-12-15 (SLURM job 34068382); the deterministic families (Linear, Random
+Forest, LightGBM) reproduce the November run (job 31932461) exactly, while MLP and PySR differ by
+up to ~0.01 in R² from run to run. R², RMSE and MAE are **5-fold
 cross-validated means** on the reduced-formula-deduplicated **paired** data. The deployed
 models use **no augmentation** and **no embedding** (see the note below).
 
@@ -588,18 +635,30 @@ models use **no augmentation** and **no embedding** (see the note below).
 > scores on held-out real pairs. Under that honest protocol augmentation leaves R² flat or slightly
 > lower on every split (e.g. RE-free **0.599 → ~0.56**), so the deployed models are the
 > non-augmented ("Pairs") models above. The embedding alone (without augmentation) does not win on
-> these small paired sets either. MLP and SR/PySR were trained in the same run but rank below the
-> best of Linear / Random Forest / LightGBM on every split (and SR is not ONNX-exportable).
+> All and RE; on RE-Free the Random Forest with a PCA-16 embedding reaches 0.610 vs 0.599, but on
+> the smaller set of embeddable pairs (see the caveat below), so this is within noise. MLP and
+> SR/PySR were trained in the same run but rank below the best of Linear / Random Forest /
+> LightGBM on every split (and SR is not ONNX-exportable).
 >
 > **Exception — augmentation together with the embedding.** Under the same leakage-free protocol,
-> augmented data *with* the compound embedding does improve two splits: RE-Free **0.599 → 0.671**
-> (Tc_exp-augmented, MLP, PCA-64; 0.658 with combined augmentation, LightGBM, PCA-32) and All
-> **0.847 → 0.857** (Tc_exp-augmented, MLP, PCA-32); RE does not improve (0.892 vs 0.894). A check
-> confirmed this gain is genuine (no composition overlap between the real pairs and the mock pools;
-> a target-shuffle control collapses R² to strongly negative values; the gain holds in 5 of 5 folds).
-> It is plausibly the embedding letting the model exploit the Tc of the ~5–6 k real experiment-only
-> compositions. These models are nevertheless **not deployed**: the gain is modest, the embedding
-> needs a parseable stoichiometry (RE-Free pairs 125 → 100, so compounds with doping notation such
+> augmented data *with* the compound embedding does improve all three splits: RE-Free
+> **0.599 → 0.677** (Tc_exp-augmented, MLP, raw 200-D; 0.658 with combined augmentation, LightGBM,
+> PCA-32), All **0.847 → 0.857** (Tc_exp-augmented, MLP, PCA-32) and RE **0.894 → 0.904**
+> (Tc_exp-augmented, MLP, PCA-32). The best results come from the MLP, whose scores vary by about
+> ±0.01 between runs (November run: RE-Free 0.671 with PCA-64, RE 0.892), so the RE gain is within
+> run-to-run noise; the deterministic LightGBM result (RE-Free 0.658) is identical in both runs.
+> A check confirmed the RE-Free gain is genuine (no composition overlap between the real pairs and
+> the mock pools; a target-shuffle control collapses R² to strongly negative values; the gain holds
+> in 5 of 5 folds). It is plausibly the embedding letting the model exploit the Tc of the ~5–6 k
+> real experiment-only compositions. **Caveat on the comparison:** every embedding run (paired and
+> augmented) is cross-validated only on the real pairs whose stoichiometry could be embedded —
+> All 678 of 787, RE 587 of 662, RE-Free **91 of 125** — so the no-embedding baselines above
+> (0.599, 0.847, 0.894) were scored on a larger set of pairs and the arrows are not strictly
+> like-for-like. The like-for-like comparison on the same 91 RE-Free pairs is paired + embedding
+> **0.610** (Random Forest, PCA-16) → augmented + embedding **0.677**; a no-embedding score on
+> exactly these 91 pairs was not computed.
+> These models are nevertheless **not deployed**: the gain is modest, the embedding
+> needs a parseable stoichiometry (RE-Free pairs 125 → 91, so compounds with doping notation such
 > as `(Ba,F)2Mn2Se2O` cannot be served — often exactly the hard cases), and it would make the
 > RE-Free model differ in inputs from the All/RE models and the Ms sister model. See
 > `results/augmented_emb_comparison/augmented_emb_all_variants_best.csv`.
@@ -609,18 +668,18 @@ models use **no augmentation** and **no embedding** (see the note below).
 | Model Family | Model  | Dataset       |    R² |   RMSE |    MAE |
 | ------------ | ------ | ------------- | ----: | -----: | -----: |
 | RandomForest | RF     | All-Pairs     | 0.847 |  91.70 |  35.30 |
-| MLP          | FCNN   | All-Pairs     | 0.844 |  92.70 |  36.58 |
+| MLP          | FCNN   | All-Pairs     | 0.844 |  92.48 |  36.28 |
 | LightGBM     | LGBM   | All-Pairs     | 0.844 |  92.67 |  39.29 |
 | Linear       | RIDGE  | All-Pairs     | 0.841 |  93.50 |  42.67 |
 | SymbolicRegression | PySR | All-Pairs | 0.835 |  95.21 |  43.40 |
 | Linear       | RIDGE  | RE-Pairs      | 0.894 |  51.14 |  19.63 |
-| MLP          | FCNN   | RE-Pairs      | 0.893 |  52.20 |  19.29 |
 | RandomForest | RF     | RE-Pairs      | 0.892 |  51.63 |  17.73 |
 | LightGBM     | LGBM   | RE-Pairs      | 0.892 |  51.52 |  18.38 |
-| SymbolicRegression | PySR | RE-Pairs  | 0.889 |  53.11 |  18.86 |
+| MLP          | FCNN   | RE-Pairs      | 0.890 |  52.97 |  19.04 |
+| SymbolicRegression | PySR | RE-Pairs  | 0.889 |  53.15 |  19.14 |
 | LightGBM     | LGBM   | RE-Free-Pairs | 0.599 | 182.78 | 118.51 |
 | RandomForest | RF     | RE-Free-Pairs | 0.585 | 185.91 | 127.03 |
-| MLP          | FCNN   | RE-Free-Pairs | 0.569 | 189.07 | 123.36 |
+| MLP          | FCNN   | RE-Free-Pairs | 0.570 | 188.90 | 123.76 |
 | Linear       | LINEAR | RE-Free-Pairs | 0.569 | 188.61 | 126.04 |
 | SymbolicRegression | PySR | RE-Free-Pairs | 0.562 | 189.94 | 125.26 |
 
@@ -628,18 +687,33 @@ models use **no augmentation** and **no embedding** (see the note below).
 ## Pairs Dataset — with Embedding
 
 Adding the Matscholar-200 compound embedding (raw 200-D, or PCA-compressed to 8/16/32/64) does
-**not** improve the paired models: the best embedding variant is slightly below the
-no-embedding model on every split, so the deployed models use no embedding.
+**not** clearly improve the paired models: on All and RE the best embedding variant is below the
+no-embedding model; on RE-Free it is 0.011 higher, but on fewer pairs (see the notes). The
+deployed models therefore use no embedding.
 
 | Dataset       | Best with embedding | R² (emb) | R² (no emb) |
 | ------------- | ------------------- | -------: | ----------: |
 | All-Pairs     | LightGBM, raw 200-D |    0.844 |   **0.847** |
-| RE-Pairs      | Ridge, PCA-8        |    0.878 |   **0.894** |
-| RE-Free-Pairs | LightGBM, PCA-8     |    0.590 |   **0.599** |
+| RE-Pairs      | MLP, PCA-8          |    0.878 |   **0.894** |
+| RE-Free-Pairs | Random Forest, PCA-16 | **0.610** |     0.599 |
+
+Notes on this table:
+- **Different pair counts.** The embedding models are trained and cross-validated only on the
+  pairs whose stoichiometry can be embedded: All-Pairs 678 (vs 787 without embedding), RE-Pairs
+  587 (vs 662), RE-Free-Pairs 91 (vs 125). The "R² (emb)" and "R² (no emb)" columns therefore
+  refer to different sets of pairs.
+- **RE-Pairs:** Ridge with PCA-8 is practically tied with the MLP (0.878).
+- **Random Forest for RE-Free-Pairs with embedding.** In the November run (job 31932461) the
+  Random Forest failed for all five embedding variants of RE-Free-Pairs (`min_resources_=100 is
+  greater than max_resources_=72`: the successive-halving search needs at least 100 samples, but
+  the 91 pairs leave only 72 for training), so the best was LightGBM, PCA-8, 0.590. With the
+  small-sample fallback (`RandomizedSearchCV`, §5.1) all five RF variants now run (job 34068382):
+  PCA-16 0.610, PCA-8 0.608, PCA-64 0.582, PCA-32 0.579, raw 200-D 0.535. Symbolic regression is
+  not run with embeddings.
 
 The full per-model / per-embedding comparison CSVs are written to
 `results/original_emb_comparison/` and `results/augmented[_emb]_comparison/`. The augmented
 variants are **not** tabulated as headline results here because they are not deployed: without
 the embedding, augmentation does not improve the leakage-free scores; with the embedding it does
-improve RE-Free and All, but those models are not deployed for the reasons given in the note under
+improve RE-Free and All (RE only within MLP run-to-run noise), but those models are not deployed for the reasons given in the note under
 *Model Performance Comparison*.

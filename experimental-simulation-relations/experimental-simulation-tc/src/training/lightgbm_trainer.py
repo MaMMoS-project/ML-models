@@ -135,7 +135,7 @@ class LightGBMTrainer:
                 f.write(f"CV RMSE: {cv['RMSE']:.2f} +/- {cv['RMSE_std']:.2f}\n")
                 f.write(f"CV MAE: {cv['MAE']:.2f} +/- {cv['MAE_std']:.2f}\n")
 
-        # --- ONNX export (only the deployable raw_200D embedding variant) ---
+        # --- ONNX export (no-embedding + raw_200D embedding variants; see onnx_export.py) ---
         try:
             from onnx_export import maybe_export_onnx
             maybe_export_onnx(
