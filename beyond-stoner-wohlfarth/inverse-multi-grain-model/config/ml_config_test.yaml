@@ -1,0 +1,144 @@
+# ML Pipeline Configuration
+
+data:
+  input_file: "data/multigrain_cube_80nm_8grains_fused.csv"
+  results_dir: "results"
+  compute_difference: false  # Whether to compute analytical magnetic properties and their differences
+#  results_dir: "results_diff"
+#  compute_difference: true  # Whether to compute analytical magnetic properties and their differences
+
+# preprocessing:
+preprocessing:
+  # INVERSE model: predict intrinsic (Ms, A, K1) FROM extrinsic (Hc, Mr, BHmax).
+  input_columns:
+    - 'Hc (A/m)'
+    - 'Mr (A/m)'
+    - 'BHmax (J/m^3)'
+  output_columns:
+    - 'Ms (A/m)'
+    - 'A (J/m)'
+    - 'K (J/m^3)'
+  configurations:
+#    NoLogTransformation:
+#      remove_negative: true
+#      convert_to_tesla: false
+#      apply_log_transform: false
+    LogTransformation:
+      remove_negative: true
+      convert_to_tesla: false
+      apply_log_transform: true
+#    LogTransformation_Mr8:
+#      remove_negative: true
+#      convert_to_tesla: false
+#      apply_log_transform: true
+#      remove_smallMr: true
+#    LogTransformation_Mr8_feat:
+#      remove_negative: true
+#      convert_to_tesla: false
+#      apply_log_transform: true
+#      remove_smallMr: true
+#      create_new_features: true
+
+cross_validation:
+  n_folds: 5
+  random_state: 42
+
+clustering:
+  # Clustering method to use: 'threshold', 'kmeans', or 'supervised' (default)
+  method: supervised
+  # Optional path to a pre-trained supervised clustering model
+  # If not specified and method is 'supervised', will try to find the model in the default location
+  # model_path: "plots/supervised_clustering_model.pkl"
+
+
+models:
+
+  random_forest:
+    enabled: true
+    module: train_rf
+    function: train_random_forest
+    params:
+      show_feature_importance: true
+      param_grid:
+        n_estimators: [100, 200, 300]
+        #max_depth: [10, 20] #, 30, null]
+        max_depth: [10, 20, null]
+        min_samples_split: [2, 5, 10]
+        min_samples_leaf: [1, 2, 4, 8]
+        #max_features: [sqrt, log2, null]
+  
+  neural_network:
+    enabled: true
+    module: train_nn
+    function: train_neural_network
+    params:
+      show_feature_importance: true
+      # lists -> K-fold CV grid search (uses GPU if available); scalars -> single config
+      param_grid:
+        hidden_dim: [64, 128, 256]
+        num_epochs: [150]
+        learning_rate: [1.0e-3, 3.0e-4]
+        batch_size: [64]
+  
+  linear_regression:
+    enabled: true
+    module: train_lr
+    function: train_linear_regression
+    params:
+      param_grid:
+        fit_intercept: [true, false]
+  
+  lasso_lars:
+    enabled: true
+    module: train_lasso
+    function: train_lasso_lars
+    params:
+      alpha: 0.01
+
+  lasso_lars_cv:
+    enabled: true
+    module: train_lasso
+    function: train_lasso_lars_cv
+    params:
+      cv: 5
+      max_iter: 500
+  
+  gaussian_process:
+    enabled: true
+    module: train_gp
+    function: train_gaussian_process
+    params:
+      # lists -> kernel CV grid search on a subsample (GP is O(n^3)); best kernel refit on full
+      search_subsample: 1500
+      n_restarts_optimizer: 0      # kernel already chosen by the search; keep the full-data fit fast
+      param_grid:
+        type: [RBF, Matern, RationalQuadratic]
+        length_scale: [0.5, 1.5, 3.0]
+        alpha: [1.0, 100.0]          # RationalQuadratic alpha only
+
+scaling:
+  enabled_scalers:
+    - standard
+#    - minmax
+
+evaluation:
+  save_models: true
+  generate_plots: true
+  # Report physical-unit metrics (expm1 inverse of the log1p targets) in addition to the
+  # log-space metrics. Default off -> log-space only, consistent with the single-grain code.
+  # Set true to reproduce the physical-unit analysis (overall_results.json *_physical blocks,
+  # and physical R^2 in robustness_cv.json / routing_eval.json).
+  report_physical: false
+  metrics:
+    - mse
+    - mae
+    - r2
+    - adj_r2
+    - mape
+    - gini
+
+validation:
+  repeated_cv: true          # retrain each selected model across RepeatedKFold -> R2 mean +/- std
+  repeated_cv_splits: 5
+  repeated_cv_repeats: 1
+  routing_eval: true         # single-model vs hard-routing vs soft-routing on the held-out split
